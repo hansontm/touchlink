@@ -115,6 +115,8 @@ async def async_do_scan(hass: HomeAssistant) -> dict:
     try:
         devices = await scan(transport, timeout=0.5)
     finally:
+        diag = list(getattr(transport, "diag", []))
+        diag.append(f"frames sent: {getattr(transport, '_send_ok', 0)}")
         transport.close()
     results = [
         {
@@ -130,8 +132,8 @@ async def async_do_scan(hass: HomeAssistant) -> dict:
     ]
     hass.data.setdefault(DOMAIN, {})["last_scan"] = results
     hass.bus.async_fire("touchlink_scan_result", {"devices": results})
-    _LOGGER.warning("Touchlink scan: %s", results)
-    return {"devices": results}
+    _LOGGER.warning("Touchlink scan: %s | diag: %s", results, diag)
+    return {"devices": results, "diag": diag}
 
 
 async def async_do_identify(hass: HomeAssistant, extended_address: str, channel: int) -> None:

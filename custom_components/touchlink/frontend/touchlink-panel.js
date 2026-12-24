@@ -24,6 +24,7 @@ const STYLE = `
   .badge.new { border-color: var(--success-color, #2e7d32); color: var(--success-color, #2e7d32); }
   .empty { color: var(--secondary-text-color); padding: 24px 0; }
   .warn { font-size: 0.88rem; color: var(--secondary-text-color); margin-top: 16px; max-width: 75ch; }
+  .diag { font-size: 0.8rem; color: var(--secondary-text-color); background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
   @media (max-width: 640px) { table { display: block; overflow-x: auto; } }
 `;
 
@@ -70,10 +71,12 @@ class TouchlinkPanel extends HTMLElement {
   }
 
   async _scan() {
-    this._setStatus("Сканирую каналы 11/15/20/25…");
+    this._diag = null;
+    this._setStatus("Сканирую каналы 11–26…");
     const res = await this._call("touchlink/scan");
     if (res) {
       this._devices = res.devices || [];
+      this._diag = res.diag || null;
       this._setStatus(`Найдено устройств: ${this._devices.length}`);
     }
   }
@@ -126,7 +129,10 @@ class TouchlinkPanel extends HTMLElement {
       this._devices === null
         ? `<p class="empty">Нажмите «Сканировать», чтобы найти устройства Touchlink рядом с координатором.</p>`
         : this._devices.length === 0
-        ? `<p class="empty">Устройства не ответили. Поднесите их к координатору и включите.</p>`
+        ? `<p class="empty">Устройства не ответили. Поднесите их к координатору и включите.</p>` +
+          (this._diag && this._diag.length
+            ? `<pre class="diag">${this._diag.map((l) => String(l).replace(/</g, "&lt;")).join("\n")}</pre>`
+            : "")
         : `<table>
              <thead><tr><th>Адрес</th><th>Канал</th><th>Сигнал</th><th>Состояние</th><th></th></tr></thead>
              <tbody>${rows}</tbody>
@@ -155,4 +161,6 @@ class TouchlinkPanel extends HTMLElement {
   }
 }
 
-customElements.define("touchlink-panel", TouchlinkPanel);
+if (!customElements.get("touchlink-panel")) {
+  customElements.define("touchlink-panel", TouchlinkPanel);
+}

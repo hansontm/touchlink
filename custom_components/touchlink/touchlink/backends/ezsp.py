@@ -115,8 +115,34 @@ class EzspTransport(Transport):
         self._filters_ready = False
         self._single_filter = False
         self._current_filter: int | None = None
+        self._seen_callbacks: set[str] = set()
+        self.diag: list[str] = []
         self._cb_id = ezsp.add_callback(self._on_callback)
+        self._diag(f"EZSP version {self._version}, network channel {self._network_channel}")
         LOGGER.debug("Touchlink: EzspTransport created, EZSP v%s, channel %s", self._version, self._network_channel)
+
+    def _diag(self, message: str) -> None:
+        self.diag.append(message)
+        LOGGER.warning("Touchlink diag: %s", message)
+
+    async def _read_ncp_version(self) -> None:
+        get_value = getattr(self._ezsp, "getValue", None)
+        if get_value is None:
+            return
+        try:
+            result = await get_value(0x11)  # VALUE_VERSION_INFO
+        except Exception as err:  # noqa: BLE001
+            self._diag(f"NCP version read failed: {err}")
+            return
+        try:
+            status = self._status(result)
+            data = bytes(result[1]) if len(result) > 1 else b""
+        except Exception:  # noqa: BLE001
+            return
+        if status == 0 and len(data) >= 7:
+            build = int.from_bytes(data[0:2], "little")
+            major, minor, patch, special = data[2], data[3], data[4], data[5]
+            self._diag(f"NCP firmware {major}.{minor}.{patch}.{special} build {build}")
 
     def close(self) -> None:
         self._ezsp.remove_callback(self._cb_id)
@@ -135,9 +161,10 @@ class EzspTransport(Transport):
         if self._filters_ready:
             return
         self._filters_ready = True
+        await self._read_ncp_version()
         set_value = getattr(self._ezsp, "setValue", None)
         if set_value is None:
-            LOGGER.warning("Touchlink: bellows has no setValue; cannot install InterPAN MAC filters")
+            self._diag("bellows has no setValue; cannot install InterPAN MAC filters")
             return
         candidates: list[tuple[tuple[int, ...], bool]] = [
             (INTERPAN_MAC_FILTER_LIST + (_MAC_FILTER_MATCH_END,), False),
@@ -151,18 +178,16 @@ class EzspTransport(Transport):
             try:
                 result = await set_value(_EZSP_VALUE_MAC_FILTER_LIST, _encode_filters(entries))
             except Exception as err:  # noqa: BLE001
-                LOGGER.warning("Touchlink: setValue(MAC_FILTER_LIST) failed: %s", err)
+                self._diag(f"setValue(MAC_FILTER_LIST) failed: {err}")
                 return
             status = self._status(result)
             if status == 0:
                 self._single_filter = single
                 self._current_filter = entries[0] if single else None
-                LOGGER.debug(
-                    "Touchlink: InterPAN MAC filter list installed (%d entries, single=%s)", len(entries), single
-                )
+                self._diag(f"MAC filter list installed: {len(entries)} entries, single={single}")
                 return
             LOGGER.debug("Touchlink: MAC filter list with %d entries rejected (status=%d)", len(entries), status)
-        LOGGER.warning("Touchlink: NCP rejected all InterPAN MAC filter lists; scan responses may not arrive")
+        self._diag("NCP rejected all InterPAN MAC filter lists; scan responses may not arrive")
 
     async def _select_filter(self, channel: int) -> None:
         """With a single-entry firmware filter, pick local/non-local for the channel."""
@@ -196,6 +221,7 @@ class EzspTransport(Transport):
                 "Touchlink: setLogicalAndRadioChannel(%d) status=%d (attempt %d)", channel, status, attempt
             )
             await asyncio.sleep(_CHANNEL_SET_RETRY)
+        self._diag(f"setLogicalAndRadioChannel({channel}) failed: status={status}")
         raise EzspError(f"setLogicalAndRadioChannel({channel}) failed: status={status}")
 
     async def restore_channel(self) -> None:
@@ -225,9 +251,16 @@ class EzspTransport(Transport):
             result = await self._ezsp.sendRawMessage(messageContents=frame)
         status = self._status(result)
         if status != 0:
+            self._diag(f"raw send failed, status={status} (frame {frame[:2].hex()})")
             raise EzspError(f"raw send failed, status={status}")
+        self._send_ok = getattr(self, "_send_ok", 0) + 1
 
     def _on_callback(self, frame_name: str, args: tuple) -> None:
+        if frame_name not in self._seen_callbacks:
+            self._seen_callbacks.add(frame_name)
+            LOGGER.debug("Touchlink: first callback seen: %s", frame_name)
+            if frame_name in ("macFilterMatchMessageHandler", "macPassthroughMessageHandler", "incomingMessageHandler"):
+                self._diag(f"callback {frame_name} seen")
         try:
             if frame_name == "macFilterMatchMessageHandler":
                 self._on_mac_filter_match(args)
