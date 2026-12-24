@@ -252,16 +252,48 @@ class EzspTransport(Transport):
         LOGGER.debug("Touchlink: TX unicast to %016x (%d bytes): %s", dst_ext, len(frame), frame.hex())
         return await self._send_raw(frame)
 
+    # rawTransmitCompleteHandler status codes that unambiguously mean the
+    # frame did not reach the target.
+    _TX_FAIL_STATUSES = {
+        0x4C: "SL_STATUS_CCA_FAILURE",
+        0x66: "EMBER_DELIVERY_FAILED",
+        0x0C02: "SL_STATUS_ZIGBEE_DELIVERY_FAILED",
+    }
+
+    def _interpret_tx_status(self, raw: int | None) -> int | None:
+        """Map the rawTransmitCompleteHandler status to a trusted SL status.
+
+        All SL statuses fit in 16 bits. Some NCP firmware (seen on EZSP v19,
+        NCP 9.1.1.0) reports the handler with a field layout bellows does not
+        expect, so the status arrives as e.g. 0x01000000 (wire bytes
+        00 00 00 01). Byte-swap such values and accept 0 as OK; anything else
+        is treated as unknown (None) rather than as a delivery failure.
+        """
+        if raw is None:
+            return None
+        if raw <= 0xFFFF:
+            return raw
+        try:
+            swapped = int.from_bytes(raw.to_bytes(4, "little"), "big")
+        except OverflowError:
+            return None
+        if swapped == 0:
+            return 0
+        return None
+
     async def _send_raw(self, frame: bytes) -> bool | None:
         """Send a raw frame and wait for rawTransmitCompleteHandler.
 
         sendRawMessage* only queues the frame; the real transmission result
         (and, for unicast, whether the target ACKed at MAC level) arrives in
         rawTransmitCompleteHandler. Returns True when status OK, None when the
-        NCP did not report completion, raises EzspError on failure.
+        NCP did not report completion or the status is not a valid SL status,
+        raises EzspError on a known delivery failure.
         """
         loop = asyncio.get_running_loop()
-        fut: asyncio.Future[int | None] | None = loop.create_future() if self._tx_wait else None
+        fut: asyncio.Future[tuple[int | None, int | None] | None] | None = (
+            loop.create_future() if self._tx_wait else None
+        )
         if fut is not None:
             self._tx_waiters.append(fut)
         try:
@@ -285,7 +317,7 @@ class EzspTransport(Transport):
         if fut is None:
             return None
         try:
-            tx_status = await asyncio.wait_for(fut, self._tx_timeout)
+            completed = await asyncio.wait_for(fut, self._tx_timeout)
         except (asyncio.TimeoutError, TimeoutError):
             if fut in self._tx_waiters:
                 self._tx_waiters.remove(fut)
@@ -295,21 +327,39 @@ class EzspTransport(Transport):
                 self._tx_wait = False
                 self._diag("no rawTransmitCompleteHandler from NCP; delivery status unavailable")
             return None
-        if tx_status in (0, None):
+        tx_status, raw_status = completed if completed is not None else (None, None)
+        raw_text = f"0x{raw_status:08x}" if raw_status is not None else "none"
+        unicast = frame[0] == 0x21
+        if tx_status is None:
+            self._diag(f"raw TX completion status unrecognized (raw={raw_text}, unicast={unicast}); delivery unknown")
+            return None
+        if tx_status == 0:
             self._tx_ok += 1
             return True
         self._tx_failed += 1
-        self._diag(f"raw TX not delivered, status=0x{tx_status:02x} (unicast={frame[0] == 0x21})")
-        raise EzspError(
-            f"raw TX not delivered (status=0x{tx_status:02x}); device did not acknowledge"
-        )
+        name = self._TX_FAIL_STATUSES.get(tx_status, f"0x{tx_status:04x}")
+        self._diag(f"raw TX not delivered, status={name} (raw={raw_text}, unicast={unicast})")
+        raise EzspError(f"raw TX not delivered (status={name}); device did not acknowledge")
 
     def _on_raw_transmit_complete(self, args: tuple) -> None:
         # v<14: (status); v14+: (messageContents, status)
-        status = _to_int(args[-1]) if args else None
+        raw_status = _to_int(args[-1]) if args else None
+        contents = args[0] if len(args) > 1 else None
+        try:
+            contents_bytes = bytes(contents) if contents is not None else b""
+        except Exception:  # noqa: BLE001
+            contents_bytes = b""
+        status = self._interpret_tx_status(raw_status)
+        if self._tx_waiters or status not in (0, None):
+            raw_text = f"0x{raw_status:08x}" if raw_status is not None else "none"
+            self._diag(
+                f"rawTransmitCompleteHandler: status={raw_text} -> {status}, "
+                f"messageContents={contents_bytes.hex()}"
+            )
+        result = (status, raw_status)
         for fut in list(self._tx_waiters):
             if not fut.done():
-                fut.set_result(status)
+                fut.set_result(result)
         self._tx_waiters.clear()
 
     def _on_callback(self, frame_name: str, args: tuple) -> None:

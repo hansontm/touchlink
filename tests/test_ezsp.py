@@ -223,6 +223,26 @@ class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("not delivered" in line for line in t.diag))
         t.close()
 
+    async def test_unknown_tx_status_treated_as_unknown(self):
+        # EZSP v19 / NCP 9.1.1.0 reported status 0x01000000: not a valid SL
+        # status (wire bytes 00 00 00 01), so delivery must stay unknown
+        # instead of raising "not delivered".
+        ezsp = FakeEzsp(version=19, tx_status=0x01000000)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        self.assertIsNone(await t.send_interpan_unicast(0x00158D0001234567, b"\x11\x00\x07"))
+        self.assertTrue(any("unrecognized" in line for line in t.diag))
+        self.assertTrue(any("rawTransmitCompleteHandler" in line for line in t.diag))
+        t.close()
+
+    async def test_known_delivery_failure_on_v19(self):
+        # 0x0C02 = SL_STATUS_ZIGBEE_DELIVERY_FAILED
+        ezsp = FakeEzsp(version=19, tx_status=0x0C02)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        with self.assertRaises(EzspError):
+            await t.send_interpan_unicast(0x00158D0001234567, b"\x11\x00\x07")
+        self.assertTrue(any("ZIGBEE_DELIVERY_FAILED" in line for line in t.diag))
+        t.close()
+
     async def test_tx_complete_legacy_single_arg(self):
         ezsp = FakeEzsp(version=4, tx_status=0)
         t = EzspTransport(ezsp, ieee=1, pan_id=1)
