@@ -32,15 +32,36 @@ def _parse_ext(value: str) -> int:
         raise HomeAssistantError(f"Invalid extended_address: {value}") from err
 
 
+def _resolve_gateway(hass: HomeAssistant):
+    """Find ZHA Gateway across HA versions.
+
+    Current HA: hass.data["zha"] is HAZHAData with .gateway_proxy.gateway.
+    Older HA: .gateway directly, or a dict with "zha_gateway".
+    """
+    zha_data = hass.data.get("zha")
+    candidates = []
+    if zha_data is not None:
+        for attr in ("gateway_proxy", "gateway"):
+            obj = getattr(zha_data, attr, None)
+            if obj is not None:
+                candidates.append(getattr(obj, "gateway", obj))
+        if isinstance(zha_data, dict):
+            for key in ("gateway_proxy", "gateway", "zha_gateway"):
+                obj = zha_data.get(key)
+                if obj is not None:
+                    candidates.append(getattr(obj, "gateway", obj))
+    for gw in candidates:
+        if gw is not None:
+            return gw
+    raise HomeAssistantError(
+        f"ZHA gateway not found in hass.data['zha'] (type={type(zha_data).__name__})"
+    )
+
+
 def _make_transport(hass: HomeAssistant):
     from .touchlink.backends.ezsp import EzspTransport
 
-    zha_data = hass.data.get("zha")
-    gateway = getattr(zha_data, "gateway", None)
-    if gateway is None and isinstance(zha_data, dict):
-        gateway = zha_data.get("zha_gateway") or zha_data.get("gateway")
-    if gateway is None:
-        raise HomeAssistantError("ZHA gateway not found in hass.data['zha']")
+    gateway = _resolve_gateway(hass)
     controller = getattr(gateway, "application_controller", None) or getattr(
         gateway, "_application_controller", None
     )
@@ -52,14 +73,20 @@ def _make_transport(hass: HomeAssistant):
             f"Coordinator is not EZSP (application controller: {type(controller).__name__})"
         )
 
-    state = getattr(controller, "state", None)
-    network = getattr(state, "network_info", None)
+    gw_state = getattr(gateway, "state", None)
+    network = getattr(gw_state, "network_info", None)
+    if network is None:
+        network = getattr(getattr(controller, "state", None), "network_info", None)
     ieee = int(getattr(network, "ieee", 0) or 0) if network is not None else 0
     pan_id = int(getattr(network, "pan_id", 0) or 0) if network is not None else 0
     channel = int(getattr(network, "channel", 0) or 0) if network is not None else 0
+    if not ieee:
+        node_info = getattr(getattr(controller, "state", None), "node_info", None)
+        ieee = int(getattr(node_info, "ieee", 0) or 0)
     if not ieee or not channel:
         raise HomeAssistantError(
-            f"Could not read coordinator network info (ieee={ieee:#x}, channel={channel})"
+            f"Could not read coordinator network info (ieee={ieee:#x}, channel={channel}, "
+            f"network_info={type(network).__name__})"
         )
     return EzspTransport(ezsp, ieee=ieee, pan_id=pan_id, channel=channel)
 
@@ -135,8 +162,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     from homeassistant.components.http import StaticPathConfig
 
     frontend_dir = Path(__file__).parent / "frontend"
+    static_url = f"/{PANEL_URL}_static"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(f"/{PANEL_URL}", str(frontend_dir), False)]
+        [StaticPathConfig(static_url, str(frontend_dir), False)]
     )
     await panel_custom.async_register_panel(
         hass,
@@ -144,10 +172,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         frontend_url_path=PANEL_URL,
         sidebar_title="Touchlink",
         sidebar_icon="mdi:zigbee",
-        module_url=f"/{PANEL_URL}/touchlink-panel.js",
+        module_url=f"{static_url}/touchlink-panel.js",
         config={},
         require_admin=True,
     )
+    _LOGGER.warning("Touchlink panel registered at /%s", PANEL_URL)
     return True
 
 
