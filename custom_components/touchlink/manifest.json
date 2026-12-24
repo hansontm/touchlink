@@ -1,11 +1,14 @@
 {
   "domain": "touchlink",
   "name": "Touchlink (ZLL)",
-  "codeowners": [],
+  "codeowners": ["@hansontm"],
   "config_flow": true,
   "dependencies": ["zha"],
-  "documentation": "https://example.invalid/touchlink",
+  "documentation": "https://github.com/hansontm/touchlink",
+  "issue_tracker": "https://github.com/hansontm/touchlink/issues",
   "iot_class": "local_push",
+  "integration_type": "service",
+  "loggers": ["bellows"],
   "requirements": [],
   "version": "0.1.0"
 }

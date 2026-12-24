@@ -10,8 +10,6 @@ Services:
 from __future__ import annotations
 
 import logging
-import sys
-from pathlib import Path
 
 import voluptuous as vol
 
@@ -22,11 +20,6 @@ from homeassistant.helpers import config_validation as cv
 
 DOMAIN = "touchlink"
 _LOGGER = logging.getLogger(__name__)
-
-# Library is copied next to custom_components in /config (see README).
-_SRC = Path(__file__).resolve().parents[2] / "src"
-if _SRC.is_dir() and str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
 
 DEVICE_SCHEMA = vol.Schema(
     {vol.Required("extended_address"): cv.string, vol.Required("channel"): cv.positive_int}
@@ -41,7 +34,7 @@ def _parse_ext(value: str) -> int:
 
 
 def _make_transport(hass: HomeAssistant):
-    from touchlink.backends.ezsp import EzspTransport
+    from .touchlink.backends.ezsp import EzspTransport
 
     zha_data = hass.data.get("zha")
     gateway = getattr(zha_data, "gateway", None)
@@ -73,7 +66,7 @@ def _make_transport(hass: HomeAssistant):
 
 
 async def _scan(hass: HomeAssistant, call: ServiceCall) -> dict:
-    from touchlink.scenarios import scan
+    from .touchlink.scenarios import scan
 
     transport = _make_transport(hass)
     try:
@@ -99,7 +92,7 @@ async def _scan(hass: HomeAssistant, call: ServiceCall) -> dict:
 
 
 async def _identify(hass: HomeAssistant, call: ServiceCall) -> None:
-    from touchlink.scenarios import identify
+    from .touchlink.scenarios import identify
 
     transport = _make_transport(hass)
     try:
@@ -109,7 +102,7 @@ async def _identify(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _factory_reset(hass: HomeAssistant, call: ServiceCall) -> None:
-    from touchlink.scenarios import factory_reset
+    from .touchlink.scenarios import factory_reset
 
     transport = _make_transport(hass)
     try:
