@@ -58,6 +58,23 @@ def _resolve_gateway(hass: HomeAssistant):
     )
 
 
+def _to_int(value) -> int:
+    """Convert zigpy EUI64 / PanId / uint-like objects or hex strings to int."""
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, (bytes, bytearray)):
+        return int.from_bytes(value, "little")
+    serialize = getattr(value, "serialize", None)
+    if callable(serialize):
+        try:
+            return int.from_bytes(serialize(), "little")
+        except Exception:  # noqa: BLE001
+            pass
+    return int(str(value).replace(":", "").replace("0x", ""), 16)
+
+
 def _make_transport(hass: HomeAssistant):
     from .touchlink.backends.ezsp import EzspTransport
 
@@ -77,12 +94,12 @@ def _make_transport(hass: HomeAssistant):
     network = getattr(gw_state, "network_info", None)
     if network is None:
         network = getattr(getattr(controller, "state", None), "network_info", None)
-    ieee = int(getattr(network, "ieee", 0) or 0) if network is not None else 0
-    pan_id = int(getattr(network, "pan_id", 0) or 0) if network is not None else 0
-    channel = int(getattr(network, "channel", 0) or 0) if network is not None else 0
+    ieee = _to_int(getattr(network, "ieee", None)) if network is not None else 0
+    pan_id = _to_int(getattr(network, "pan_id", None)) if network is not None else 0
+    channel = _to_int(getattr(network, "channel", None)) if network is not None else 0
     if not ieee:
         node_info = getattr(getattr(controller, "state", None), "node_info", None)
-        ieee = int(getattr(node_info, "ieee", 0) or 0)
+        ieee = _to_int(getattr(node_info, "ieee", None))
     if not ieee or not channel:
         raise HomeAssistantError(
             f"Could not read coordinator network info (ieee={ieee:#x}, channel={channel}, "

@@ -26,6 +26,26 @@ class EzspError(RuntimeError):
     pass
 
 
+def _to_int(value: Any) -> int | None:
+    """zigpy EUI64 / PanId / enum to int."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, (bytes, bytearray)):
+        return int.from_bytes(value, "little")
+    serialize = getattr(value, "serialize", None)
+    if callable(serialize):
+        try:
+            return int.from_bytes(serialize(), "little")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return int(str(value).replace(":", "").replace("0x", ""), 16)
+    except ValueError:
+        return None
+
+
 class EzspTransport(Transport):
     def __init__(self, ezsp: Any, ieee: int, pan_id: int, channel: int = 0, restore_delay: float = 2.0) -> None:
         self._ezsp = ezsp
@@ -89,14 +109,14 @@ class EzspTransport(Transport):
             if getattr(aps, "profileId", None) != ZLL_PROFILE_ID:
                 return
             if self._version >= 14:
-                src_ext, rssi, message = args[3], args[7], args[-1]
+                src_ext, rssi, message = _to_int(args[3]), args[7], args[-1]
             else:
                 src_ext, rssi, message = None, args[3], args[-1]
             self._queue.put_nowait(
                 ReceivedFrame(
                     channel=self._channel,
-                    rssi=int(rssi) if isinstance(rssi, int) else 0,
-                    src_ext=int(src_ext) if src_ext is not None else None,
+                    rssi=_to_int(rssi) or 0,
+                    src_ext=src_ext,
                     data=bytes(message),
                 )
             )
