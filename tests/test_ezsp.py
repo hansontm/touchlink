@@ -26,9 +26,11 @@ class FakePacketInfo:
 
 
 class FakeEzsp:
-    def __init__(self, version=13, status=0, set_value_statuses=None):
+    def __init__(self, version=13, status=0, set_value_statuses=None, tx_status=0, tx_report=True):
         self.ezsp_version = version
         self.status = status
+        self.tx_status = tx_status
+        self.tx_report = tx_report
         self.sent_extended = []
         self.sent_legacy = []
         self.channels = []
@@ -50,12 +52,24 @@ class FakeEzsp:
         for cb in list(self.callbacks.values()):
             cb(name, args)
 
+    def _tx_complete(self, message):
+        if not self.tx_report:
+            return
+        if self.ezsp_version >= 14:
+            self.emit("rawTransmitCompleteHandler", (message, self.tx_status))
+        else:
+            self.emit("rawTransmitCompleteHandler", (self.tx_status,))
+
     async def sendRawMessageExtended(self, message, priority, useCca):
         self.sent_extended.append((message, priority, useCca))
+        if self.status == 0:
+            self._tx_complete(message)
         return [self.status]
 
     async def sendRawMessage(self, messageContents):
         self.sent_legacy.append(messageContents)
+        if self.status == 0:
+            self._tx_complete(messageContents)
         return [self.status]
 
     async def setLogicalAndRadioChannel(self, channel):
@@ -193,6 +207,37 @@ class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frame, ReceivedFrame(channel=20, rssi=-42, src_ext=0xAABB, data=b"\x11\x00\x01"))
         t.close()
         self.assertEqual(ezsp.callbacks, {})
+
+    async def test_unicast_confirmed_by_raw_transmit_complete(self):
+        ezsp = FakeEzsp(version=14, tx_status=0)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        self.assertIs(await t.send_interpan_unicast(0x00158D0001234567, b"\x11\x00\x07"), True)
+        t.close()
+
+    async def test_unicast_not_delivered_raises(self):
+        # 0x66 = ZIGBEE_DELIVERY_FAILED: no MAC ACK from the target
+        ezsp = FakeEzsp(version=14, tx_status=0x66)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        with self.assertRaises(EzspError):
+            await t.send_interpan_unicast(0x00158D0001234567, b"\x11\x00\x07")
+        self.assertTrue(any("not delivered" in line for line in t.diag))
+        t.close()
+
+    async def test_tx_complete_legacy_single_arg(self):
+        ezsp = FakeEzsp(version=4, tx_status=0)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        self.assertIs(await t.send_interpan_unicast(0x00158D0001234567, b"\x11\x00\x07"), True)
+        t.close()
+
+    async def test_no_tx_complete_returns_none_and_stops_waiting(self):
+        ezsp = FakeEzsp(version=14, tx_report=False)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        t._tx_timeout = 0.02
+        self.assertIsNone(await t.send_interpan_unicast(1, b"\x11"))
+        self.assertIsNone(await t.send_interpan_unicast(1, b"\x11"))
+        self.assertFalse(t._tx_wait)
+        self.assertTrue(any("rawTransmitCompleteHandler" in line for line in t.diag))
+        t.close()
 
     async def test_ignores_non_zll_profile(self):
         class OtherAps:

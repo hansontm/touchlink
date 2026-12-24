@@ -116,6 +116,13 @@ class EzspTransport(Transport):
         self._single_filter = False
         self._current_filter: int | None = None
         self._seen_callbacks: set[str] = set()
+        self._tx_waiters: list[asyncio.Future[int | None]] = []
+        self._tx_timeout = 0.3
+        self._tx_timeouts = 0
+        self._tx_wait = True
+        self._tx_ok = 0
+        self._tx_failed = 0
+        self._send_ok = 0
         self.diag: list[str] = []
         self._cb_id = ezsp.add_callback(self._on_callback)
         self._diag(f"EZSP version {self._version}, network channel {self._network_channel}")
@@ -239,27 +246,82 @@ class EzspTransport(Transport):
         LOGGER.debug("Touchlink: TX broadcast on ch %d (%d bytes): %s", channel, len(frame), frame.hex())
         await self._send_raw(frame)
 
-    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> None:
+    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> bool | None:
+        """Send unicast; returns True if the NCP confirmed MAC ACK, None if unknown."""
         frame = build_unicast(self._ieee, self._pan_id, dst_ext, zcl, self._next_seq())
         LOGGER.debug("Touchlink: TX unicast to %016x (%d bytes): %s", dst_ext, len(frame), frame.hex())
-        await self._send_raw(frame)
+        return await self._send_raw(frame)
 
-    async def _send_raw(self, frame: bytes) -> None:
-        if self._version >= 8:
-            result = await self._ezsp.sendRawMessageExtended(message=frame, priority=0, useCca=True)
-        else:
-            result = await self._ezsp.sendRawMessage(messageContents=frame)
+    async def _send_raw(self, frame: bytes) -> bool | None:
+        """Send a raw frame and wait for rawTransmitCompleteHandler.
+
+        sendRawMessage* only queues the frame; the real transmission result
+        (and, for unicast, whether the target ACKed at MAC level) arrives in
+        rawTransmitCompleteHandler. Returns True when status OK, None when the
+        NCP did not report completion, raises EzspError on failure.
+        """
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[int | None] | None = loop.create_future() if self._tx_wait else None
+        if fut is not None:
+            self._tx_waiters.append(fut)
+        try:
+            if self._version >= 8:
+                result = await self._ezsp.sendRawMessageExtended(message=frame, priority=0, useCca=True)
+            else:
+                result = await self._ezsp.sendRawMessage(messageContents=frame)
+        except BaseException:
+            if fut is not None and fut in self._tx_waiters:
+                self._tx_waiters.remove(fut)
+            raise
         status = self._status(result)
         if status != 0:
-            self._diag(f"raw send failed, status={status} (frame {frame[:2].hex()})")
-            raise EzspError(f"raw send failed, status={status}")
-        self._send_ok = getattr(self, "_send_ok", 0) + 1
+            if fut is not None and fut in self._tx_waiters:
+                self._tx_waiters.remove(fut)
+            self._tx_failed += 1
+            self._diag(f"raw send rejected, status=0x{status:02x} (frame {frame[:2].hex()})")
+            raise EzspError(f"raw send failed, status=0x{status:02x}")
+        self._send_ok += 1
+
+        if fut is None:
+            return None
+        try:
+            tx_status = await asyncio.wait_for(fut, self._tx_timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            if fut in self._tx_waiters:
+                self._tx_waiters.remove(fut)
+            self._tx_timeouts += 1
+            if self._tx_timeouts >= 2:
+                # Firmware does not report raw transmission completion; stop waiting.
+                self._tx_wait = False
+                self._diag("no rawTransmitCompleteHandler from NCP; delivery status unavailable")
+            return None
+        if tx_status in (0, None):
+            self._tx_ok += 1
+            return True
+        self._tx_failed += 1
+        self._diag(f"raw TX not delivered, status=0x{tx_status:02x} (unicast={frame[0] == 0x21})")
+        raise EzspError(
+            f"raw TX not delivered (status=0x{tx_status:02x}); device did not acknowledge"
+        )
+
+    def _on_raw_transmit_complete(self, args: tuple) -> None:
+        # v<14: (status); v14+: (messageContents, status)
+        status = _to_int(args[-1]) if args else None
+        for fut in list(self._tx_waiters):
+            if not fut.done():
+                fut.set_result(status)
+        self._tx_waiters.clear()
 
     def _on_callback(self, frame_name: str, args: tuple) -> None:
         if frame_name not in self._seen_callbacks:
             self._seen_callbacks.add(frame_name)
             LOGGER.debug("Touchlink: first callback seen: %s", frame_name)
-            if frame_name in ("macFilterMatchMessageHandler", "macPassthroughMessageHandler", "incomingMessageHandler"):
+            if frame_name in (
+                "macFilterMatchMessageHandler",
+                "macPassthroughMessageHandler",
+                "incomingMessageHandler",
+                "rawTransmitCompleteHandler",
+            ):
                 self._diag(f"callback {frame_name} seen")
         try:
             if frame_name == "macFilterMatchMessageHandler":
@@ -268,6 +330,8 @@ class EzspTransport(Transport):
                 self._on_incoming_message(args)
             elif frame_name == "macPassthroughMessageHandler":
                 self._on_mac_passthrough(args)
+            elif frame_name == "rawTransmitCompleteHandler":
+                self._on_raw_transmit_complete(args)
         except Exception:  # noqa: BLE001
             LOGGER.exception("Touchlink: failed to process %s", frame_name)
 

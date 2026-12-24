@@ -118,14 +118,29 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
         t = FakeTransport(responder=_responder)
         with self.assertRaises(ResetRefused):
             await factory_reset(t, 0x00158D0009999999, 11, transaction_id=9, identify_wait=0)
-        self.assertEqual([k for k, _, _ in t.sent if k == "unicast"], [])
+        # Identify was tried as the presence check, but reset must not be sent
+        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
+        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST])
         self.assertEqual(t.restored, 1)
 
     async def test_factory_reset_refuses_wrong_channel(self):
         t = FakeTransport(responder=_responder)
         with self.assertRaises(ResetRefused):
             await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
-        self.assertEqual([k for k, _, _ in t.sent if k == "unicast"], [])
+        # Identify was tried as the presence check, but reset must not be sent
+        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
+        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST])
+        self.assertEqual(t.restored, 1)
+
+    async def test_factory_reset_proceeds_without_scan_response_when_identify_acked(self):
+        # No responder at all (NCP did not pass Scan Response to the host),
+        # but the unicast Identify got a MAC ACK.
+        t = FakeTransport(unicast_delivery=True)
+        await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
+        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
+        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST, ZllCommand.RESET_TO_FACTORY_NEW_REQUEST])
+        self.assertEqual(t.sent[-1][1], DEVICE_EXT)
+        self.assertEqual(t.restored, 1)
 
 
 if __name__ == "__main__":

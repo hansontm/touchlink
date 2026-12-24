@@ -24,6 +24,7 @@ const STYLE = `
   .badge.new { border-color: var(--success-color, #2e7d32); color: var(--success-color, #2e7d32); }
   .empty { color: var(--secondary-text-color); padding: 24px 0; }
   .warn { font-size: 0.88rem; color: var(--secondary-text-color); margin-top: 16px; max-width: 75ch; }
+  .sub { font-size: 1.05rem; font-weight: 600; margin: 20px 0 4px; }
   .diag { font-size: 0.8rem; color: var(--secondary-text-color); background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
   @media (max-width: 640px) { table { display: block; overflow-x: auto; } }
 `;
@@ -33,6 +34,7 @@ class TouchlinkPanel extends HTMLElement {
     super();
     this._hass = null;
     this._devices = null;
+    this._zhaDevices = null;
     this._busy = false;
     this._status = "";
     this._statusError = false;
@@ -72,12 +74,25 @@ class TouchlinkPanel extends HTMLElement {
 
   async _scan() {
     this._diag = null;
+    this._zhaDevices = null;
     this._setStatus("Сканирую каналы 11–26…");
     const res = await this._call("touchlink/scan");
     if (res) {
       this._devices = res.devices || [];
       this._diag = res.diag || null;
       this._setStatus(`Найдено устройств: ${this._devices.length}`);
+      if (this._devices.length === 0) await this._loadZhaDevices();
+    }
+  }
+
+  async _loadZhaDevices() {
+    const res = await this._call("touchlink/devices");
+    if (res) {
+      this._zhaDevices = res.devices || [];
+      this._zhaChannel = res.channel;
+      if (this._devices && this._devices.length === 0) {
+        this._setStatus(`Сканирование не нашло устройств. Устройств в сети ZHA: ${this._zhaDevices.length}`);
+      }
     }
   }
 
@@ -87,7 +102,10 @@ class TouchlinkPanel extends HTMLElement {
       extended_address: dev.extended_address,
       channel: dev.channel,
     });
-    if (res) this._setStatus(`Identify отправлен на ${dev.extended_address}. Смотрите на устройство.`);
+    if (res) {
+      this._diag = res.diag || null;
+      this._setStatus(`Identify отправлен на ${dev.extended_address}. Смотрите на устройство.`);
+    }
   }
 
   async _reset(dev) {
@@ -103,6 +121,7 @@ class TouchlinkPanel extends HTMLElement {
       channel: dev.channel,
     });
     if (res) {
+      this._diag = res.diag || null;
       this._setStatus(`Команда reset отправлена на ${dev.extended_address}. Проверьте scan и привяжите устройство в ZHA.`);
     }
   }
@@ -125,18 +144,45 @@ class TouchlinkPanel extends HTMLElement {
       )
       .join("");
 
+    const zhaRows = (this._zhaDevices || [])
+      .map(
+        (d) => `
+        <tr>
+          <td><code>${d.extended_address}</code></td>
+          <td>${d.name || "—"}${d.model ? ` <span class="badge">${d.model}</span>` : ""}</td>
+          <td>${d.channel}</td>
+          <td class="actions">
+            <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Мигнуть</button>
+            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Отвязать…</button>
+          </td>
+        </tr>`
+      )
+      .join("");
+
+    const zhaBlock =
+      this._zhaDevices && this._zhaDevices.length
+        ? `<h2 class="sub">Устройства в сети ZHA (канал ${this._zhaChannel})</h2>
+           <p class="warn">Scan-ответы до хоста не доходят, но команды Identify/Reset отправляются устройству напрямую по его IEEE из ZHA. Сначала «Мигнуть» и убедиться, что реагирует нужная лампа.</p>
+           <table>
+             <thead><tr><th>Адрес</th><th>Устройство</th><th>Канал</th><th></th></tr></thead>
+             <tbody>${zhaRows}</tbody>
+           </table>`
+        : "";
+
+    const diagBlock =
+      this._diag && this._diag.length
+        ? `<pre class="diag">${this._diag.map((l) => String(l).replace(/</g, "&lt;")).join("\n")}</pre>`
+        : "";
+
     const body =
       this._devices === null
         ? `<p class="empty">Нажмите «Сканировать», чтобы найти устройства Touchlink рядом с координатором.</p>`
         : this._devices.length === 0
-        ? `<p class="empty">Устройства не ответили. Поднесите их к координатору и включите.</p>` +
-          (this._diag && this._diag.length
-            ? `<pre class="diag">${this._diag.map((l) => String(l).replace(/</g, "&lt;")).join("\n")}</pre>`
-            : "")
+        ? `<p class="empty">Устройства не ответили на scan. Поднесите их к координатору и включите.</p>` + zhaBlock + diagBlock
         : `<table>
              <thead><tr><th>Адрес</th><th>Канал</th><th>Сигнал</th><th>Состояние</th><th></th></tr></thead>
              <tbody>${rows}</tbody>
-           </table>`;
+           </table>` + diagBlock;
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
@@ -144,6 +190,7 @@ class TouchlinkPanel extends HTMLElement {
       <p class="lead">Сканирование ничего не меняет. «Мигнуть» проверяет, что адрес относится к нужному устройству. «Отвязать» необратимо сбрасывает одно устройство в factory-new, после чего привяжите его в ZHA обычным способом.</p>
       <div class="bar">
         <button class="primary" id="scan" ${this._busy ? "disabled" : ""}>Сканировать</button>
+        <button id="zha" ${this._busy ? "disabled" : ""}>Устройства ZHA</button>
         <span class="status ${this._statusError ? "error" : ""}">${this._status}</span>
       </div>
       ${body}
@@ -151,6 +198,7 @@ class TouchlinkPanel extends HTMLElement {
     `;
 
     this.shadowRoot.getElementById("scan").addEventListener("click", () => this._scan());
+    this.shadowRoot.getElementById("zha").addEventListener("click", () => this._loadZhaDevices());
     this.shadowRoot.querySelectorAll("button[data-act]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const dev = { extended_address: btn.dataset.ext, channel: Number(btn.dataset.ch) };

@@ -28,7 +28,8 @@ class Transport(ABC):
     async def send_interpan_broadcast(self, channel: int, zcl: bytes) -> None: ...
 
     @abstractmethod
-    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> None: ...
+    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> bool | None:
+        """Send unicast InterPAN; True if delivery confirmed (MAC ACK), None if unknown."""
 
     @abstractmethod
     async def receive_interpan(self) -> ReceivedFrame:
@@ -38,10 +39,12 @@ class Transport(ABC):
 class FakeTransport(Transport):
     """In-memory transport for tests and for the offline spike."""
 
-    def __init__(self, responder=None):
+    def __init__(self, responder=None, unicast_delivery=None):
         self.sent: list[tuple[str, int, bytes]] = []
         self.channel: int | None = None
         self.restored = 0
+        # What send_interpan_unicast reports: None = unknown, True = ACK confirmed
+        self.unicast_delivery = unicast_delivery
         self._inbox: asyncio.Queue[ReceivedFrame] = asyncio.Queue()
         self._responder = responder
 
@@ -57,11 +60,12 @@ class FakeTransport(Transport):
             for frame in self._responder("broadcast", channel, zcl) or ():
                 await self._inbox.put(frame)
 
-    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> None:
+    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> bool | None:
         self.sent.append(("unicast", dst_ext, zcl))
         if self._responder is not None:
             for frame in self._responder("unicast", dst_ext, zcl) or ():
                 await self._inbox.put(frame)
+        return self.unicast_delivery
 
     async def receive_interpan(self) -> ReceivedFrame:
         return await self._inbox.get()

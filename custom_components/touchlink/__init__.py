@@ -136,24 +136,80 @@ async def async_do_scan(hass: HomeAssistant) -> dict:
     return {"devices": results, "diag": diag}
 
 
-async def async_do_identify(hass: HomeAssistant, extended_address: str, channel: int) -> None:
+def _collect_diag(transport) -> list[str]:
+    diag = list(getattr(transport, "diag", []))
+    diag.append(f"frames sent: {getattr(transport, '_send_ok', 0)}")
+    if getattr(transport, "_tx_ok", 0) or getattr(transport, "_tx_failed", 0):
+        diag.append(f"tx confirmed: {transport._tx_ok}, tx failed: {transport._tx_failed}")
+    return diag
+
+
+async def async_do_identify(hass: HomeAssistant, extended_address: str, channel: int) -> dict:
     from .touchlink.scenarios import identify
 
     transport = _make_transport(hass)
     try:
         await identify(transport, _parse_ext(extended_address), int(channel))
     finally:
+        diag = _collect_diag(transport)
         transport.close()
+    _LOGGER.warning("Touchlink identify %s ch %s | diag: %s", extended_address, channel, diag)
+    return {"ok": True, "diag": diag}
 
 
-async def async_do_factory_reset(hass: HomeAssistant, extended_address: str, channel: int) -> None:
+async def async_do_factory_reset(hass: HomeAssistant, extended_address: str, channel: int) -> dict:
     from .touchlink.scenarios import factory_reset
 
     transport = _make_transport(hass)
     try:
         await factory_reset(transport, _parse_ext(extended_address), int(channel))
     finally:
+        diag = _collect_diag(transport)
         transport.close()
+    _LOGGER.warning("Touchlink factory reset %s ch %s | diag: %s", extended_address, channel, diag)
+    return {"ok": True, "diag": diag}
+
+
+async def async_list_zha_devices(hass: HomeAssistant) -> dict:
+    """ZHA devices known to the coordinator: IEEE + network channel.
+
+    Used when Scan Responses do not reach the host: the user picks the device
+    from the ZHA network and Touchlink commands are sent to its known IEEE.
+    """
+    gateway = _resolve_gateway(hass)
+    channel = 0
+    gw_state = getattr(gateway, "state", None)
+    network = getattr(gw_state, "network_info", None)
+    if network is None:
+        controller = getattr(gateway, "application_controller", None) or getattr(
+            gateway, "_application_controller", None
+        )
+        network = getattr(getattr(controller, "state", None), "network_info", None)
+    if network is not None:
+        channel = _to_int(getattr(network, "channel", None))
+
+    devices = []
+    registry = getattr(gateway, "device_registry", None)
+    raw_devices = getattr(registry, "devices", None) or {}
+    for dev in raw_devices.values():
+        ieee = getattr(dev, "ieee", None)
+        if ieee is None:
+            continue
+        try:
+            ext = _to_int(ieee)
+        except (ValueError, TypeError):
+            continue
+        devices.append(
+            {
+                "extended_address": f"{ext:016x}",
+                "name": getattr(dev, "name", None) or "",
+                "model": getattr(dev, "model", None) or "",
+                "manufacturer": getattr(dev, "manufacturer", None) or "",
+                "channel": channel,
+            }
+        )
+    devices.sort(key=lambda d: (d["model"], d["name"], d["extended_address"]))
+    return {"devices": devices, "channel": channel}
 
 
 async def _scan_service(hass: HomeAssistant, call: ServiceCall) -> dict:

@@ -128,16 +128,26 @@ async def factory_reset(
     transaction_id: int | None = None,
     identify_wait: float = 2.0,
 ) -> None:
+    """Identify, wait, reset. Does not require a Scan Response.
+
+    On recent EmberZNet firmware the NCP often does not pass Scan Responses to
+    the host, but the device still hears the broadcast Scan Request and acts on
+    unicast Identify/Reset. The unicast Identify is the real presence check:
+    it needs a MAC ACK, which the NCP reports via rawTransmitCompleteHandler.
+    Reset is refused only when neither a Scan Response arrived nor the unicast
+    Identify was confirmed delivered.
+    """
     if transaction_id is None:
         transaction_id = new_transaction_id()
     try:
         found = await _scan_on_channel(transport, channel, transaction_id, timeout=0.5)
-        if not any(d.src_ext == src_ext for d in found):
-            raise ResetRefused(
-                f"{src_ext:016x} did not answer scan on channel {channel}; nothing was sent"
-            )
         zcl = build_command(0, ZllCommand.IDENTIFY_REQUEST, IdentifyRequest(transaction_id, 0xFFFF).encode()).encode()
-        await transport.send_interpan_unicast(src_ext, zcl)
+        delivery = await transport.send_interpan_unicast(src_ext, zcl)
+        if not any(d.src_ext == src_ext for d in found) and delivery is not True:
+            raise ResetRefused(
+                f"{src_ext:016x} did not answer scan on channel {channel} and Identify was not "
+                f"acknowledged; reset not sent"
+            )
         await asyncio.sleep(identify_wait)
         zcl = build_command(
             0, ZllCommand.RESET_TO_FACTORY_NEW_REQUEST, ResetToFactoryNewRequest(transaction_id).encode()
