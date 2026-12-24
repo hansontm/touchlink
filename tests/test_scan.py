@@ -12,7 +12,7 @@ from touchlink.frames import (
     ZclFrame,
     build_command,
 )
-from touchlink.scenarios import ResetRefused, factory_reset, identify, scan
+from touchlink.scenarios import ResetRefused, ResetUnconfirmed, factory_reset, identify, scan
 from touchlink.transport import FakeTransport, ReceivedFrame
 
 DEVICE_EXT = 0x00158D0001234567
@@ -96,8 +96,8 @@ class TestScan(unittest.IsolatedAsyncioTestCase):
 
 class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
     async def test_identify_sends_scan_then_identify_unicast(self):
-        t = FakeTransport(responder=_responder)
-        await identify(t, DEVICE_EXT, 11, transaction_id=7)
+        t = FakeTransport(responder=_responder, unicast_delivery=True)
+        self.assertIs(await identify(t, DEVICE_EXT, 11, transaction_id=7), True)
         kinds = [(k, target, ZclFrame.decode(z).command) for k, target, z in t.sent]
         self.assertEqual(kinds[0][0], "broadcast")
         self.assertEqual(kinds[-1], ("unicast", DEVICE_EXT, ZllCommand.IDENTIFY_REQUEST))
@@ -105,7 +105,7 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(IdentifyRequest.decode(frame.payload), IdentifyRequest(7, 0xFFFF))
 
     async def test_factory_reset_flow(self):
-        t = FakeTransport(responder=_responder)
+        t = FakeTransport(responder=_responder, unicast_delivery=True)
         await factory_reset(t, DEVICE_EXT, 11, transaction_id=9, identify_wait=0)
         cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
         self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST, ZllCommand.RESET_TO_FACTORY_NEW_REQUEST])
@@ -115,32 +115,52 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.restored, 1)
 
     async def test_factory_reset_refuses_unknown_device(self):
-        t = FakeTransport(responder=_responder)
+        t = FakeTransport(responder=_responder, unicast_delivery=True)
         with self.assertRaises(ResetRefused):
             await factory_reset(t, 0x00158D0009999999, 11, transaction_id=9, identify_wait=0)
-        # Identify was tried as the presence check, but reset must not be sent
-        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
-        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST])
+        self.assertEqual([k for k, _, _ in t.sent], ["broadcast"])
         self.assertEqual(t.restored, 1)
 
     async def test_factory_reset_refuses_wrong_channel(self):
         t = FakeTransport(responder=_responder)
         with self.assertRaises(ResetRefused):
             await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
-        # Identify was tried as the presence check, but reset must not be sent
+        self.assertEqual([k for k, _, _ in t.sent], ["broadcast"])
+        self.assertEqual(t.restored, 1)
+
+    async def test_factory_reset_refuses_without_targeted_scan_response(self):
+        t = FakeTransport(unicast_delivery=True)
+        with self.assertRaises(ResetRefused):
+            await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
+        self.assertEqual([k for k, _, _ in t.sent], ["broadcast"])
+        self.assertEqual(t.restored, 1)
+
+    async def test_factory_reset_refuses_unknown_identify_delivery(self):
+        t = FakeTransport(responder=_responder)
+        with self.assertRaises(ResetRefused):
+            await factory_reset(t, DEVICE_EXT, 11, transaction_id=9, identify_wait=0)
         cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
         self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST])
         self.assertEqual(t.restored, 1)
 
-    async def test_factory_reset_proceeds_without_scan_response_when_identify_acked(self):
-        # No responder at all (NCP did not pass Scan Response to the host),
-        # but the unicast Identify got a MAC ACK.
-        t = FakeTransport(unicast_delivery=True)
-        await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
-        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
-        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST, ZllCommand.RESET_TO_FACTORY_NEW_REQUEST])
-        self.assertEqual(t.sent[-1][1], DEVICE_EXT)
+    async def test_reset_delivery_unknown_does_not_retry(self):
+        def responder(kind, target, zcl):
+            if ZclFrame.decode(zcl).command == ZllCommand.RESET_TO_FACTORY_NEW_REQUEST:
+                t.unicast_delivery = None
+            return _responder(kind, target, zcl)
+
+        t = FakeTransport(responder=responder, unicast_delivery=True)
+        with self.assertRaises(ResetUnconfirmed):
+            await factory_reset(t, DEVICE_EXT, 11, transaction_id=9, identify_wait=0)
+        self.assertEqual([ZclFrame.decode(z).command for _, _, z in t.sent], [0, 6, 7])
         self.assertEqual(t.restored, 1)
+
+    async def test_invalid_target_never_transmits(self):
+        for addr, channel in [(0, 11), (0xFFFF, 11), (2**64 - 1, 11), (DEVICE_EXT, 27)]:
+            t = FakeTransport(unicast_delivery=True)
+            with self.assertRaises(ResetRefused):
+                await factory_reset(t, addr, channel)
+            self.assertEqual(t.sent, [])
 
 
 if __name__ == "__main__":

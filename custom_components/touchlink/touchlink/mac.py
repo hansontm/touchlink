@@ -14,12 +14,13 @@ Unicast to IEEE (EmberIeeeRawFrame):
   nwkFrameControl 0x000B, appFrameControl 0x03,
   clusterId 0x1000, profileId 0xC05E, then ZCL bytes.
 
-TODO(verify): EUI64 byte order in Ember frames (we pack little-endian like
-EmberEUI64) and whether incoming frames carry the same header.
+EUI64 integers use display order. Both zigpy serialization and the MAC
+header on the wire use least-significant byte first.
 """
 
 from __future__ import annotations
 
+import re
 import struct
 
 from .const import ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
@@ -35,6 +36,31 @@ _UNICAST = struct.Struct("<HBHQHQHBHH")
 
 assert _BROADCAST.size == 24
 assert _UNICAST.size == 30
+
+
+def zigpy_int(value) -> int:
+    """Convert zigpy objects or wire bytes; strings are in display order."""
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, str):
+        return int(value.replace(":", ""), 16)
+    wire = value if isinstance(value, (bytes, bytearray)) else value.serialize()
+    return int.from_bytes(wire, "little")
+
+
+def valid_target(ieee: int) -> bool:
+    return 0 < ieee < 0xFFFFFFFFFFFFFFFF and ieee != 0xFFFF
+
+
+def parse_target(value: str) -> int:
+    if not re.fullmatch(r"(?:0[xX])?(?:[\da-fA-F]{16}|(?:[\da-fA-F]{2}:){7}[\da-fA-F]{2})", value, re.ASCII):
+        raise ValueError("Expected a 16-digit IEEE address")
+    ieee = zigpy_int(value)
+    if not valid_target(ieee):
+        raise ValueError("A single device IEEE address is required")
+    return ieee
 
 
 def build_broadcast(src_ieee: int, pan_id: int, zcl: bytes, seq: int = 0) -> bytes:
@@ -53,6 +79,8 @@ def build_broadcast(src_ieee: int, pan_id: int, zcl: bytes, seq: int = 0) -> byt
 
 
 def build_unicast(src_ieee: int, pan_id: int, dst_ieee: int, zcl: bytes, seq: int = 0) -> bytes:
+    if not valid_target(dst_ieee) or dst_ieee == src_ieee:
+        raise ValueError("Invalid destination for Touchlink unicast")
     return _UNICAST.pack(
         EMBER_IEEE_RAW_FC_UNICAST,
         seq & 0xFF,
@@ -98,7 +126,7 @@ def parse_interpan(data: bytes) -> tuple[int, bytes] | None:
     if len(data) < pos + 2 + 8 + 2 + 1 + 4:
         return None
     pos += 2  # source PAN
-    # EUI-64 goes on air least-significant byte first (EmberEUI64.serialize reverses).
+    # EUI-64 goes on air least-significant byte first.
     src_ext = int.from_bytes(data[pos : pos + 8], "little")
     pos += 8
     nwk_fc = struct.unpack_from("<H", data, pos)[0]

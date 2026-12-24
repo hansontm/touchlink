@@ -1,12 +1,9 @@
 scan:
   name: Scan for Touchlink devices
-  description: Scan ZLL channels 11/15/20/25 through the ZHA coordinator. Fires touchlink_scan_result.
+  description: Scan channels 11–26. Temporarily interrupts ZHA traffic. Fires touchlink_scan_result.
 identify:
   name: Identify Touchlink device
   description: Make a device blink/beep to confirm which one it is.
-  target:
-    entity:
-      integration: touchlink
   fields:
     extended_address:
       name: Extended address
@@ -16,7 +13,7 @@ identify:
         text:
     channel:
       name: Channel
-      description: Channel from scan result (11/15/20/25).
+      description: Channel from scan result (11–26).
       required: true
       selector:
         number:
@@ -24,7 +21,7 @@ identify:
           max: 26
 factory_reset:
   name: Reset Touchlink device to factory new
-  description: Unbind a device (Reset to Factory New). The device leaves its current network and becomes factory-new.
+  description: Irreversible. First verify the device physically with Identify. Requires a fresh response from this IEEE and confirmed Identify transmission.
   fields:
     extended_address:
       name: Extended address

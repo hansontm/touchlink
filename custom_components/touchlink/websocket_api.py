@@ -8,7 +8,6 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from . import (
-    DOMAIN,
     async_do_factory_reset,
     async_do_identify,
     async_do_scan,
@@ -17,6 +16,7 @@ from . import (
 
 
 @websocket_api.websocket_command({vol.Required("type"): "touchlink/scan"})
+@websocket_api.require_admin
 @websocket_api.async_response
 async def ws_scan(hass: HomeAssistant, connection, msg) -> None:
     try:
@@ -32,6 +32,7 @@ async def ws_scan(hass: HomeAssistant, connection, msg) -> None:
         vol.Required("channel"): int,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def ws_identify(hass: HomeAssistant, connection, msg) -> None:
     try:
@@ -49,6 +50,7 @@ async def ws_identify(hass: HomeAssistant, connection, msg) -> None:
         vol.Required("channel"): int,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 async def ws_factory_reset(hass: HomeAssistant, connection, msg) -> None:
     try:
@@ -60,6 +62,7 @@ async def ws_factory_reset(hass: HomeAssistant, connection, msg) -> None:
 
 
 @websocket_api.websocket_command({vol.Required("type"): "touchlink/devices"})
+@websocket_api.require_admin
 @websocket_api.async_response
 async def ws_devices(hass: HomeAssistant, connection, msg) -> None:
     try:

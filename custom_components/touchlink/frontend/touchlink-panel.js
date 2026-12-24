@@ -35,6 +35,7 @@ class TouchlinkPanel extends HTMLElement {
     this._hass = null;
     this._devices = null;
     this._zhaDevices = null;
+    this._identified = null;
     this._busy = false;
     this._status = "";
     this._statusError = false;
@@ -73,6 +74,8 @@ class TouchlinkPanel extends HTMLElement {
   }
 
   async _scan() {
+    this._identified = null;
+    this._devices = null;
     this._diag = null;
     this._zhaDevices = null;
     this._setStatus("Сканирую каналы 11–26…");
@@ -97,6 +100,8 @@ class TouchlinkPanel extends HTMLElement {
   }
 
   async _identify(dev) {
+    this._identified = null;
+    this._diag = null;
     this._setStatus(`Отправляю Identify на ${dev.extended_address}…`);
     const res = await this._call("touchlink/identify", {
       extended_address: dev.extended_address,
@@ -104,17 +109,24 @@ class TouchlinkPanel extends HTMLElement {
     });
     if (res) {
       this._diag = res.diag || null;
-      this._setStatus(`Identify отправлен на ${dev.extended_address}. Смотрите на устройство.`);
+      if (res.delivery_confirmed) this._identified = dev;
+      this._setStatus(
+        res.delivery_confirmed
+          ? `Identify доставлен на ${dev.extended_address}. Проверьте, что мигнуло нужное устройство.`
+          : `Identify отправлен на ${dev.extended_address}, подтверждения доставки нет. Reset не запускайте.`
+      );
     }
   }
 
   async _reset(dev) {
+    if (!this._canReset(dev)) return;
     const ok = window.confirm(
-      `Отвязать устройство ${dev.extended_address}?\n\n` +
-        `Оно покинет текущую сеть и станет factory-new. Отменить это нельзя.\n` +
-        `Убедитесь, что в ZHA открыт режим добавления устройств.`
+      `Мигнуло именно выбранное устройство ${dev.extended_address} на канале ${dev.channel}?\n\n` +
+        `Подтвердите необратимый сброс только в этом случае. Устройство покинет сеть.`
     );
     if (!ok) return;
+    this._identified = null;
+    this._diag = null;
     this._setStatus(`Отвязываю ${dev.extended_address}…`);
     const res = await this._call("touchlink/factory_reset", {
       extended_address: dev.extended_address,
@@ -124,6 +136,11 @@ class TouchlinkPanel extends HTMLElement {
       this._diag = res.diag || null;
       this._setStatus(`Команда reset отправлена на ${dev.extended_address}. Проверьте scan и привяжите устройство в ZHA.`);
     }
+  }
+
+  _canReset(dev) {
+    return !this._busy && this._identified?.extended_address === dev.extended_address &&
+      this._identified.channel === dev.channel;
   }
 
   _render() {
@@ -138,7 +155,7 @@ class TouchlinkPanel extends HTMLElement {
           <td>${d.factory_new ? '<span class="badge new">factory-new</span>' : '<span class="badge">в сети</span>'}</td>
           <td class="actions">
             <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Мигнуть</button>
-            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Отвязать…</button>
+            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._canReset(d) ? "" : "disabled"}>Отвязать…</button>
           </td>
         </tr>`
       )
@@ -153,7 +170,6 @@ class TouchlinkPanel extends HTMLElement {
           <td>${d.channel}</td>
           <td class="actions">
             <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Мигнуть</button>
-            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Отвязать…</button>
           </td>
         </tr>`
       )
@@ -162,7 +178,7 @@ class TouchlinkPanel extends HTMLElement {
     const zhaBlock =
       this._zhaDevices && this._zhaDevices.length
         ? `<h2 class="sub">Устройства в сети ZHA (канал ${this._zhaChannel})</h2>
-           <p class="warn">Scan-ответы до хоста не доходят, но команды Identify/Reset отправляются устройству напрямую по его IEEE из ZHA. Сначала «Мигнуть» и убедиться, что реагирует нужная лампа.</p>
+           <p class="warn">В списке ZHA доступна только проверка Identify. Для сброса нужен ответ на сканирование Touchlink.</p>
            <table>
              <thead><tr><th>Адрес</th><th>Устройство</th><th>Канал</th><th></th></tr></thead>
              <tbody>${zhaRows}</tbody>
@@ -178,11 +194,11 @@ class TouchlinkPanel extends HTMLElement {
       this._devices === null
         ? `<p class="empty">Нажмите «Сканировать», чтобы найти устройства Touchlink рядом с координатором.</p>`
         : this._devices.length === 0
-        ? `<p class="empty">Устройства не ответили на scan. Поднесите их к координатору и включите.</p>` + zhaBlock + diagBlock
+        ? `<p class="empty">Ответов Touchlink нет. Поднесите устройство к координатору и повторите сканирование.</p>`
         : `<table>
              <thead><tr><th>Адрес</th><th>Канал</th><th>Сигнал</th><th>Состояние</th><th></th></tr></thead>
              <tbody>${rows}</tbody>
-           </table>` + diagBlock;
+           </table>`;
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
@@ -194,6 +210,8 @@ class TouchlinkPanel extends HTMLElement {
         <span class="status ${this._statusError ? "error" : ""}">${this._status}</span>
       </div>
       ${body}
+      ${zhaBlock}
+      ${diagBlock}
       <p class="warn">Сначала нажмите «Мигнуть» и убедитесь, что реагирует именно то устройство. Отвязывайте по одному: отвязали → привязали в ZHA → следующее.</p>
     `;
 

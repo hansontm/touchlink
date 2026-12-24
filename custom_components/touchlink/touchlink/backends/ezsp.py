@@ -19,12 +19,13 @@ Koenkk/zigbee-herdsman#1968 (Touchlink on EmberZNet):
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import logging
 import struct
 from typing import Any
 
-from ..const import ZLL_PROFILE_ID
-from ..mac import build_broadcast, build_unicast, parse_interpan
+from ..const import ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
+from ..mac import build_broadcast, build_unicast, parse_interpan, zigpy_int
 from ..transport import ReceivedFrame, Transport
 
 LOGGER = logging.getLogger(__name__)
@@ -75,29 +76,51 @@ def _encode_filters(entries: tuple[int, ...] | list[int]) -> bytes:
 
 
 def _to_int(value: Any) -> int | None:
-    """zigpy EUI64 / PanId / enum to int.
-
-    EUI64 is a FixedList whose serialize() gives the display-order bytes
-    (e.g. 00 12 4b ...), so bytes are interpreted big-endian: the resulting
-    int is the usual 0x00124b... value, and packing it with struct '<Q' puts
-    the EUI64 on air least-significant byte first, like EmberEUI64 does.
-    """
+    """Optional callback field; never turn a missing status into success."""
     if value is None:
         return None
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, (bytes, bytearray)):
-        return int.from_bytes(value, "big")
-    serialize = getattr(value, "serialize", None)
-    if callable(serialize):
-        try:
-            return int.from_bytes(serialize(), "big")
-        except Exception:  # noqa: BLE001
-            pass
     try:
-        return int(str(value).replace(":", "").replace("0x", ""), 16)
-    except ValueError:
+        return zigpy_int(value)
+    except (AttributeError, TypeError, ValueError):
         return None
+
+
+@contextmanager
+def _tx_decoder(ezsp, version: int, frame: bytes):
+    """Handle SiliconLabs/simplicity_sdk#69 before bellows drops trailing bytes.
+
+    Scope the override to this protocol instance and this outstanding frame.
+    Delegate all other callbacks, including the documented layout, to bellows.
+    """
+    protocol = getattr(ezsp, "_protocol", None)
+    table = getattr(protocol, "__dict__", {}).get("COMMANDS_BY_ID")
+    if version not in (18, 19) or not isinstance(table, dict) or 0x98 not in table:
+        yield
+        return
+    original = table[0x98]
+    name, tx, schema = original
+    if name != "rawTransmitCompleteHandler" or not isinstance(schema, dict) or tuple(schema) != ("messageContents", "status"):
+        yield
+        return
+
+    class Completion:
+        @staticmethod
+        def deserialize(data):
+            if data[4:] == frame:
+                LOGGER.debug("EZSP 0x0098 status-first: %s", data.hex())
+                status, _ = schema["status"].deserialize(data[:4])
+                return [schema["messageContents"](frame), status], b""
+            contents, rest = schema["messageContents"].deserialize(data)
+            status, rest = schema["status"].deserialize(rest)
+            return [contents, status], rest
+
+    replacement = (name, tx, Completion)
+    table[0x98] = replacement
+    try:
+        yield
+    finally:
+        if table.get(0x98) is replacement:
+            table[0x98] = original
 
 
 class EzspTransport(Transport):
@@ -116,7 +139,7 @@ class EzspTransport(Transport):
         self._single_filter = False
         self._current_filter: int | None = None
         self._seen_callbacks: set[str] = set()
-        self._tx_waiters: list[asyncio.Future[int | None]] = []
+        self._pending: tuple[bytes, asyncio.Future[int | None]] | None = None
         self._tx_timeout = 0.3
         self._tx_timeouts = 0
         self._tx_wait = True
@@ -126,6 +149,7 @@ class EzspTransport(Transport):
         self.diag: list[str] = []
         self._cb_id = ezsp.add_callback(self._on_callback)
         self._diag(f"EZSP version {self._version}, network channel {self._network_channel}")
+        LOGGER.debug("Touchlink coordinator IEEE=%016x PAN=%04x", ieee, pan_id)
         LOGGER.debug("Touchlink: EzspTransport created, EZSP v%s, channel %s", self._version, self._network_channel)
 
     def _diag(self, message: str) -> None:
@@ -255,31 +279,11 @@ class EzspTransport(Transport):
     # rawTransmitCompleteHandler status codes that unambiguously mean the
     # frame did not reach the target.
     _TX_FAIL_STATUSES = {
+        0x40: "SL_STATUS_MAC_NO_ACK_RECEIVED",
         0x4C: "SL_STATUS_CCA_FAILURE",
         0x66: "EMBER_DELIVERY_FAILED",
         0x0C02: "SL_STATUS_ZIGBEE_DELIVERY_FAILED",
     }
-
-    def _interpret_tx_status(self, raw: int | None) -> int | None:
-        """Map the rawTransmitCompleteHandler status to a trusted SL status.
-
-        All SL statuses fit in 16 bits. Some NCP firmware (seen on EZSP v19,
-        NCP 9.1.1.0) reports the handler with a field layout bellows does not
-        expect, so the status arrives as e.g. 0x01000000 (wire bytes
-        00 00 00 01). Byte-swap such values and accept 0 as OK; anything else
-        is treated as unknown (None) rather than as a delivery failure.
-        """
-        if raw is None:
-            return None
-        if raw <= 0xFFFF:
-            return raw
-        try:
-            swapped = int.from_bytes(raw.to_bytes(4, "little"), "big")
-        except OverflowError:
-            return None
-        if swapped == 0:
-            return 0
-        return None
 
     async def _send_raw(self, frame: bytes) -> bool | None:
         """Send a raw frame and wait for rawTransmitCompleteHandler.
@@ -290,77 +294,63 @@ class EzspTransport(Transport):
         NCP did not report completion or the status is not a valid SL status,
         raises EzspError on a known delivery failure.
         """
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[tuple[int | None, int | None] | None] | None = (
-            loop.create_future() if self._tx_wait else None
-        )
-        if fut is not None:
-            self._tx_waiters.append(fut)
+        if self._pending is not None:
+            raise EzspError("Raw transmission already pending")
+        fut = asyncio.get_running_loop().create_future()
+        self._pending = frame, fut
         try:
-            if self._version >= 8:
-                result = await self._ezsp.sendRawMessageExtended(message=frame, priority=0, useCca=True)
-            else:
-                result = await self._ezsp.sendRawMessage(messageContents=frame)
-        except BaseException:
-            if fut is not None and fut in self._tx_waiters:
-                self._tx_waiters.remove(fut)
-            raise
-        status = self._status(result)
-        if status != 0:
-            if fut is not None and fut in self._tx_waiters:
-                self._tx_waiters.remove(fut)
-            self._tx_failed += 1
-            self._diag(f"raw send rejected, status=0x{status:02x} (frame {frame[:2].hex()})")
-            raise EzspError(f"raw send failed, status=0x{status:02x}")
-        self._send_ok += 1
-
-        if fut is None:
-            return None
-        try:
-            completed = await asyncio.wait_for(fut, self._tx_timeout)
-        except (asyncio.TimeoutError, TimeoutError):
-            if fut in self._tx_waiters:
-                self._tx_waiters.remove(fut)
-            self._tx_timeouts += 1
-            if self._tx_timeouts >= 2:
-                # Firmware does not report raw transmission completion; stop waiting.
-                self._tx_wait = False
-                self._diag("no rawTransmitCompleteHandler from NCP; delivery status unavailable")
-            return None
-        tx_status, raw_status = completed if completed is not None else (None, None)
-        raw_text = f"0x{raw_status:08x}" if raw_status is not None else "none"
-        unicast = frame[0] == 0x21
-        if tx_status is None:
-            self._diag(f"raw TX completion status unrecognized (raw={raw_text}, unicast={unicast}); delivery unknown")
+            with _tx_decoder(self._ezsp, self._version, frame):
+                if self._version >= 8:
+                    result = await self._ezsp.sendRawMessageExtended(message=frame, priority=1, useCca=True)
+                else:
+                    result = await self._ezsp.sendRawMessage(messageContents=frame)
+                status = self._status(result)
+                if status != 0:
+                    self._tx_failed += 1
+                    self._diag(f"raw send rejected, status=0x{status:02x}")
+                    raise EzspError(f"raw send failed, status=0x{status:02x}")
+                self._send_ok += 1
+                if not self._tx_wait:
+                    return None
+                try:
+                    tx_status = await asyncio.wait_for(fut, self._tx_timeout)
+                except TimeoutError:
+                    self._tx_timeouts += 1
+                    if self._tx_timeouts >= 2 or self._version < 14:
+                        self._tx_wait = False
+                    self._diag("no matching rawTransmitCompleteHandler; delivery status unavailable")
+                    return None
+        finally:
+            self._pending = None
+            fut.cancel()
+        if tx_status is None or not 0 <= tx_status <= 0xFFFF:
+            self._diag(f"raw TX completion status unrecognized ({tx_status!r}); delivery unknown")
             return None
         if tx_status == 0:
             self._tx_ok += 1
             return True
         self._tx_failed += 1
         name = self._TX_FAIL_STATUSES.get(tx_status, f"0x{tx_status:04x}")
-        self._diag(f"raw TX not delivered, status={name} (raw={raw_text}, unicast={unicast})")
-        raise EzspError(f"raw TX not delivered (status={name}); device did not acknowledge")
+        self._diag(f"raw TX not delivered, status={name}")
+        raise EzspError(f"raw TX not delivered (status={name})")
 
     def _on_raw_transmit_complete(self, args: tuple) -> None:
         # v<14: (status); v14+: (messageContents, status)
-        raw_status = _to_int(args[-1]) if args else None
-        contents = args[0] if len(args) > 1 else None
-        try:
-            contents_bytes = bytes(contents) if contents is not None else b""
-        except Exception:  # noqa: BLE001
-            contents_bytes = b""
-        status = self._interpret_tx_status(raw_status)
-        if self._tx_waiters or status not in (0, None):
-            raw_text = f"0x{raw_status:08x}" if raw_status is not None else "none"
-            self._diag(
-                f"rawTransmitCompleteHandler: status={raw_text} -> {status}, "
-                f"messageContents={contents_bytes.hex()}"
-            )
-        result = (status, raw_status)
-        for fut in list(self._tx_waiters):
-            if not fut.done():
-                fut.set_result(result)
-        self._tx_waiters.clear()
+        if not self._pending or not args:
+            return
+        frame, fut = self._pending
+        if fut.done():
+            return
+        LOGGER.debug("Touchlink rawTransmitCompleteHandler args=%r", args)
+        if self._version >= 14:
+            if len(args) != 2 or bytes(args[0]) != frame:
+                self._diag("Ignoring unmatched rawTransmitCompleteHandler")
+                return
+        elif len(args) != 1:
+            return
+        status = int(args[-1]) if isinstance(args[-1], int) else None
+        self._diag(f"rawTransmitCompleteHandler: status={status!r} ch={self._channel} seq={frame[2]}")
+        fut.set_result(status)
 
     def _on_callback(self, frame_name: str, args: tuple) -> None:
         if frame_name not in self._seen_callbacks:
@@ -390,7 +380,7 @@ class EzspTransport(Transport):
         # v14+: (filterIndexMatch, legacyPassthroughType, packetInfo, messageContents)
         if self._version >= 14:
             packet_info = args[2] if len(args) > 2 else None
-            rssi = _to_int(getattr(packet_info, "lastHopRssi", None)) or 0
+            rssi = getattr(packet_info, "last_hop_rssi", getattr(packet_info, "lastHopRssi", 0)) or 0
             contents = args[-1]
         else:
             rssi = (_to_int(args[3]) or 0) if len(args) > 4 else 0
@@ -401,12 +391,13 @@ class EzspTransport(Transport):
             LOGGER.debug("Touchlink: ignoring non-ZLL InterPAN frame (%d bytes): %s", len(contents), contents.hex())
             return
         src_ext, zcl = parsed
-        LOGGER.debug("Touchlink: RX from %016x ch %d rssi=%d: %s", src_ext, self._channel, rssi, zcl.hex())
+        LOGGER.debug("Touchlink MAC RX args=%r raw=%s", args[:-1], contents.hex())
+        self._diag(f"MAC RX from {src_ext:016x} ch={self._channel} rssi={rssi} filter={args[0]}")
         self._queue.put_nowait(ReceivedFrame(channel=self._channel, rssi=rssi, src_ext=src_ext, data=zcl))
 
     def _on_incoming_message(self, args: tuple) -> None:
         aps = args[1]
-        if getattr(aps, "profileId", None) != ZLL_PROFILE_ID:
+        if getattr(aps, "profileId", None) != ZLL_PROFILE_ID or getattr(aps, "clusterId", None) != ZLL_COMMISSIONING_CLUSTER:
             return
         if self._version >= 14:
             src_ext, rssi, message = _to_int(args[3]), args[7], args[-1]
@@ -427,7 +418,7 @@ class EzspTransport(Transport):
         # v14+: (messageType, packetInfo, messageContents)
         if self._version >= 14:
             packet_info = args[1] if len(args) > 1 else None
-            rssi = _to_int(getattr(packet_info, "lastHopRssi", None)) or 0
+            rssi = getattr(packet_info, "last_hop_rssi", getattr(packet_info, "lastHopRssi", 0)) or 0
         else:
             rssi = (_to_int(args[2]) or 0) if len(args) > 3 else 0
         contents = bytes(args[-1])

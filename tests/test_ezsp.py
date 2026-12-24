@@ -3,6 +3,9 @@ import sys
 import unittest
 from pathlib import Path
 
+from bellows.ezsp.v19 import EZSPv19
+from zigpy.types import EUI64
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "touchlink"))
 
 from touchlink.backends.ezsp import (
@@ -12,12 +15,14 @@ from touchlink.backends.ezsp import (
     EzspTransport,
     _encode_filters,
 )
-from touchlink.mac import build_broadcast, build_unicast
+from touchlink.mac import build_broadcast, build_unicast, parse_target, zigpy_int
+from touchlink.scenarios import factory_reset
 from touchlink.transport import ReceivedFrame
 
 
 class FakeAps:
     profileId = 0xC05E
+    clusterId = 0x1000
 
 
 class FakePacketInfo:
@@ -83,13 +88,83 @@ class FakeEzsp:
 
 
 class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
+    def test_zigpy_eui64_conversion_preserves_wire_address(self):
+        ieee = EUI64.convert("00:15:8d:00:01:23:45:67")
+        ieee_int = zigpy_int(ieee)
+        self.assertEqual(ieee_int, 0x00158D0001234567)
+        self.assertEqual(parse_target(str(ieee)), ieee_int)
+        self.assertEqual(parse_target("0x00158d0001234567"), ieee_int)
+        for invalid in ("ffff", "ffffffffffffffff", "0000000000000000", "00:158d0001234567"):
+            with self.assertRaises(ValueError):
+                parse_target(invalid)
+        broadcast = build_broadcast(ieee_int, 0x1234, b"")
+        unicast = build_unicast(1, 0x1234, ieee_int, b"")
+        self.assertEqual(broadcast[9:17], bytes.fromhex("67452301008d1500"))
+        self.assertEqual(unicast[5:13], bytes.fromhex("67452301008d1500"))
+
+    async def test_reset_through_bellows_v19_wire_callbacks(self):
+        ezsp = FakeEzsp(version=19)
+        protocol = ezsp._protocol = EZSPv19(ezsp.emit, None)
+        original = protocol.COMMANDS_BY_ID[0x98]
+        device = 0x00158D0001234567
+        coordinator = 0x1122334455667788
+        t = EzspTransport(ezsp, ieee=coordinator, pan_id=0x1234, channel=15, restore_delay=0)
+        self.addCleanup(t.close)
+
+        def complete(frame):
+            # Silicon Labs #69: status first, no length prefix.
+            protocol(bytes.fromhex("00 90 01 98 00 00 00 00 00") + frame)
+            if frame[:2] == b"\x01\xc8":
+                # Real v19 schema: filter value, passthrough, SlRxPacketInfo, LVBytes.
+                info = bytes(12) + bytes([200, 214]) + bytes(4)
+                zcl = bytes.fromhex("19 42 01") + frame[27:31] + bytes(25)
+                reply = build_unicast(device, 0x2222, coordinator, zcl)
+                protocol(bytes.fromhex("01 90 01 46 00 26 00 00") + info + bytes([len(reply)]) + reply)
+
+        ezsp._tx_complete = complete
+        await factory_reset(t, device, 11, transaction_id=0x12345678, identify_wait=0)
+        frames = [frame for frame, _, _ in ezsp.sent_extended]
+        self.assertEqual([frames[0][26], frames[1][32], frames[2][32]], [0, 6, 7])
+        for frame in frames[1:]:
+            self.assertEqual(frame[5:13], device.to_bytes(8, "little"))
+            self.assertEqual(frame[15:23], coordinator.to_bytes(8, "little"))
+            self.assertEqual(frame[33:37], bytes.fromhex("78563412"))
+        self.assertEqual(ezsp.channels, [11, 15])
+        self.assertTrue(any("rssi=-42" in line for line in t.diag))
+        self.assertIs(protocol.COMMANDS_BY_ID[0x98], original)
+
+    async def test_v19_standard_callback_and_status_first_failure(self):
+        ezsp = FakeEzsp(version=19)
+        protocol = ezsp._protocol = EZSPv19(ezsp.emit, None)
+        original = protocol.COMMANDS_BY_ID[0x98]
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        self.addCleanup(t.close)
+        header = bytes.fromhex("00 90 01 98 00")
+        ezsp._tx_complete = lambda msg: protocol(header + bytes([len(msg)]) + msg + bytes(4))
+        self.assertIs(await t.send_interpan_unicast(2, b"\x11\x00\x06"), True)
+        ezsp._tx_complete = lambda msg: protocol(header + bytes.fromhex("40 00 00 00") + msg)
+        with self.assertRaisesRegex(EzspError, "MAC_NO_ACK"):
+            await t.send_interpan_unicast(2, b"\x11\x00\x06")
+        self.assertIs(protocol.COMMANDS_BY_ID[0x98], original)
+
+    async def test_v19_unrelated_completion_cannot_authorize_reset(self):
+        ezsp = FakeEzsp(version=19)
+        protocol = ezsp._protocol = EZSPv19(ezsp.emit, None)
+        original = protocol.COMMANDS_BY_ID[0x98]
+        t = EzspTransport(ezsp, ieee=1, pan_id=1)
+        self.addCleanup(t.close)
+        t._tx_timeout = 0.02
+        ezsp._tx_complete = lambda msg: ezsp.emit("rawTransmitCompleteHandler", (msg[:-1], 0))
+        self.assertIsNone(await t.send_interpan_unicast(2, b"\x11\x00\x06"))
+        self.assertIs(protocol.COMMANDS_BY_ID[0x98], original)
+
     async def test_broadcast_uses_extended_and_ember_header(self):
         ezsp = FakeEzsp(version=13)
         t = EzspTransport(ezsp, ieee=0x1122334455667788, pan_id=0x1234)
         await t.send_interpan_broadcast(11, b"\x11\x00\x00")
         self.assertEqual(len(ezsp.sent_extended), 1)
         msg, prio, cca = ezsp.sent_extended[0]
-        self.assertEqual(prio, 0)
+        self.assertEqual(prio, 1)  # EmberTransmitPriority.NORMAL
         self.assertTrue(cca)
         self.assertEqual(msg[:2], b"\x01\xc8")  # 0xC801
         self.assertEqual(msg[-3:], b"\x11\x00\x00")
@@ -253,8 +328,8 @@ class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
         ezsp = FakeEzsp(version=14, tx_report=False)
         t = EzspTransport(ezsp, ieee=1, pan_id=1)
         t._tx_timeout = 0.02
-        self.assertIsNone(await t.send_interpan_unicast(1, b"\x11"))
-        self.assertIsNone(await t.send_interpan_unicast(1, b"\x11"))
+        self.assertIsNone(await t.send_interpan_unicast(2, b"\x11"))
+        self.assertIsNone(await t.send_interpan_unicast(2, b"\x11"))
         self.assertFalse(t._tx_wait)
         self.assertTrue(any("rawTransmitCompleteHandler" in line for line in t.diag))
         t.close()

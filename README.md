@@ -17,7 +17,7 @@ Sonoff-E не проверялось.
     `scenarios.py`, `backends/ezsp.py`
 - `hacs.json` — метаданные для HACS
 - `scripts/spike_scan.py` — `--fake` офлайн-демо
-- `tests/` — 26 unit-тестов (stdlib `unittest`)
+- `tests/` — тесты `unittest`, включая декодирование кадров через bellows
 - `docs/safe-reset.html` — схема безопасной поштучной отвязки
 
 ## Установка
@@ -28,6 +28,9 @@ Touchlink (ZLL).
 
 ## Тесты
 
+Для локальной проверки нужны zigpy и bellows из группы `dev`. Тесты не открывают порт координатора.
+
 ```
+python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
 ```

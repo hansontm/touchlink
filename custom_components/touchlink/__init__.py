@@ -6,6 +6,9 @@ Services: touchlink.scan, touchlink.identify, touchlink.factory_reset.
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+from functools import partial
 import logging
 from pathlib import Path
 
@@ -15,19 +18,22 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
+
+from .touchlink.mac import parse_target, valid_target, zigpy_int as _to_int
 
 DOMAIN = "touchlink"
 PANEL_URL = "touchlink"
 _LOGGER = logging.getLogger(__name__)
 
 DEVICE_SCHEMA = vol.Schema(
-    {vol.Required("extended_address"): cv.string, vol.Required("channel"): cv.positive_int}
+    {vol.Required("extended_address"): cv.string, vol.Required("channel"): vol.All(cv.positive_int, vol.Range(min=11, max=26))}
 )
 
 
 def _parse_ext(value: str) -> int:
     try:
-        return int(str(value).replace("0x", "").replace(":", ""), 16)
+        return parse_target(value)
     except ValueError as err:
         raise HomeAssistantError(f"Invalid extended_address: {value}") from err
 
@@ -58,23 +64,6 @@ def _resolve_gateway(hass: HomeAssistant):
     )
 
 
-def _to_int(value) -> int:
-    """Convert zigpy EUI64 / PanId / uint-like objects or hex strings to int."""
-    if value is None:
-        return 0
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, (bytes, bytearray)):
-        return int.from_bytes(value, "big")
-    serialize = getattr(value, "serialize", None)
-    if callable(serialize):
-        try:
-            return int.from_bytes(serialize(), "big")
-        except Exception:  # noqa: BLE001
-            pass
-    return int(str(value).replace(":", "").replace("0x", ""), 16)
-
-
 def _make_transport(hass: HomeAssistant):
     from .touchlink.backends.ezsp import EzspTransport
 
@@ -100,7 +89,7 @@ def _make_transport(hass: HomeAssistant):
     if not ieee:
         node_info = getattr(getattr(controller, "state", None), "node_info", None)
         ieee = _to_int(getattr(node_info, "ieee", None))
-    if not ieee or not channel:
+    if not valid_target(ieee) or not 11 <= channel <= 26:
         raise HomeAssistantError(
             f"Could not read coordinator network info (ieee={ieee:#x}, channel={channel}, "
             f"network_info={type(network).__name__})"
@@ -108,16 +97,29 @@ def _make_transport(hass: HomeAssistant):
     return EzspTransport(ezsp, ieee=ieee, pan_id=pan_id, channel=channel)
 
 
+@asynccontextmanager
+async def _radio(hass: HomeAssistant):
+    """Never queue a destructive request behind another Touchlink operation."""
+    lock = hass.data.setdefault(DOMAIN, {}).setdefault("radio_lock", asyncio.Lock())
+    if lock.locked():
+        raise HomeAssistantError("Another Touchlink operation is already in progress")
+    async with lock:
+        transport = _make_transport(hass)
+        try:
+            yield transport
+        except (RuntimeError, ValueError, TimeoutError) as err:
+            _LOGGER.warning("Touchlink failed: %s | diag: %s", err, _collect_diag(transport))
+            raise HomeAssistantError(str(err)) from err
+        finally:
+            transport.close()
+
+
 async def async_do_scan(hass: HomeAssistant) -> dict:
     from .touchlink.scenarios import scan
 
-    transport = _make_transport(hass)
-    try:
+    async with _radio(hass) as transport:
         devices = await scan(transport, timeout=0.5)
-    finally:
-        diag = list(getattr(transport, "diag", []))
-        diag.append(f"frames sent: {getattr(transport, '_send_ok', 0)}")
-        transport.close()
+        diag = _collect_diag(transport)
     results = [
         {
             "extended_address": f"{d.src_ext:016x}",
@@ -138,7 +140,7 @@ async def async_do_scan(hass: HomeAssistant) -> dict:
 
 def _collect_diag(transport) -> list[str]:
     diag = list(getattr(transport, "diag", []))
-    diag.append(f"frames sent: {getattr(transport, '_send_ok', 0)}")
+    diag.append(f"frames accepted by NCP: {getattr(transport, '_send_ok', 0)}")
     if getattr(transport, "_tx_ok", 0) or getattr(transport, "_tx_failed", 0):
         diag.append(f"tx confirmed: {transport._tx_ok}, tx failed: {transport._tx_failed}")
     return diag
@@ -147,34 +149,27 @@ def _collect_diag(transport) -> list[str]:
 async def async_do_identify(hass: HomeAssistant, extended_address: str, channel: int) -> dict:
     from .touchlink.scenarios import identify
 
-    transport = _make_transport(hass)
-    try:
-        await identify(transport, _parse_ext(extended_address), int(channel))
-    finally:
+    async with _radio(hass) as transport:
+        delivery = await identify(transport, _parse_ext(extended_address), int(channel))
         diag = _collect_diag(transport)
-        transport.close()
     _LOGGER.warning("Touchlink identify %s ch %s | diag: %s", extended_address, channel, diag)
-    return {"ok": True, "diag": diag}
+    return {"ok": True, "delivery_confirmed": delivery is True, "diag": diag}
 
 
 async def async_do_factory_reset(hass: HomeAssistant, extended_address: str, channel: int) -> dict:
     from .touchlink.scenarios import factory_reset
 
-    transport = _make_transport(hass)
-    try:
+    async with _radio(hass) as transport:
         await factory_reset(transport, _parse_ext(extended_address), int(channel))
-    finally:
         diag = _collect_diag(transport)
-        transport.close()
     _LOGGER.warning("Touchlink factory reset %s ch %s | diag: %s", extended_address, channel, diag)
-    return {"ok": True, "diag": diag}
+    return {"ok": True, "delivery_confirmed": True, "diag": diag}
 
 
 async def async_list_zha_devices(hass: HomeAssistant) -> dict:
     """ZHA devices known to the coordinator: IEEE + network channel.
 
-    Used when Scan Responses do not reach the host: the user picks the device
-    from the ZHA network and Touchlink commands are sent to its known IEEE.
+    Used for diagnostic Identify, not as authorization to reset.
     """
     gateway = _resolve_gateway(hass)
     channel = 0
@@ -212,8 +207,8 @@ async def async_list_zha_devices(hass: HomeAssistant) -> dict:
     return {"devices": devices, "channel": channel}
 
 
-async def _scan_service(hass: HomeAssistant, call: ServiceCall) -> dict:
-    return await async_do_scan(hass)
+async def _scan_service(hass: HomeAssistant, call: ServiceCall) -> None:
+    await async_do_scan(hass)
 
 
 async def _identify_service(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -221,13 +216,17 @@ async def _identify_service(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 async def _factory_reset_service(hass: HomeAssistant, call: ServiceCall) -> None:
+    if not call.context.user_id:
+        raise HomeAssistantError("Factory reset requires an explicit administrator request")
     await async_do_factory_reset(hass, call.data["extended_address"], call.data["channel"])
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    hass.services.async_register(DOMAIN, "scan", _scan_service, schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN, "identify", _identify_service, schema=DEVICE_SCHEMA)
-    hass.services.async_register(DOMAIN, "factory_reset", _factory_reset_service, schema=DEVICE_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "scan", partial(_scan_service, hass), schema=vol.Schema({}))
+    async_register_admin_service(hass, DOMAIN, "identify", partial(_identify_service, hass), schema=DEVICE_SCHEMA)
+    async_register_admin_service(
+        hass, DOMAIN, "factory_reset", partial(_factory_reset_service, hass), schema=DEVICE_SCHEMA
+    )
 
     from .websocket_api import async_register_websocket_api
 
