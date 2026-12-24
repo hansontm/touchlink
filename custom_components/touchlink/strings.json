@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Touchlink (ZLL)",
+        "description": "Enable Touchlink tools backed by the ZHA coordinator."
+      }
+    },
+    "abort": {
+      "already_configured": "Touchlink is already set up."
+    }
+  }
+}

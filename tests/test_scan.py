@@ -1,0 +1,131 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from touchlink.const import ZllCommand
+from touchlink.frames import (
+    IdentifyRequest,
+    ResetToFactoryNewRequest,
+    ScanResponse,
+    ZclFrame,
+    build_command,
+)
+from touchlink.scenarios import ResetRefused, factory_reset, identify, scan
+from touchlink.transport import FakeTransport, ReceivedFrame
+
+DEVICE_EXT = 0x00158D0001234567
+
+
+def _scan_response_payload(transaction_id: int) -> bytes:
+    return ScanResponse(
+        transaction_id=transaction_id,
+        rssi_correction=20,
+        zigbee_info=0x00,
+        zll_info=0x11,
+        key_bitmask=0x0004,
+        response_id=1,
+        extended_pan_id=b"\x00" * 8,
+        network_update_id=0,
+        logical_channel=11,
+        pan_id=0x0000,
+        network_address=0x0000,
+        num_sub_devices=1,
+        total_group_ids=0,
+        endpoint_id=11,
+        profile_id=0xC05E,
+        device_id=0x0102,
+        version=1,
+        group_id_count=0,
+    ).encode()
+
+
+def _responder(kind, target, zcl):
+    frame = ZclFrame.decode(zcl)
+    if frame.command != ZllCommand.SCAN_REQUEST:
+        return ()
+    if kind == "broadcast" and target != 11:
+        return ()  # device listens only on its own channel
+    tx = int.from_bytes(frame.payload[:4], "little")
+    reply = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(tx)).encode()
+    return [ReceivedFrame(channel=target if kind == "broadcast" else 0, rssi=-50, src_ext=DEVICE_EXT, data=reply)]
+
+
+class TestScan(unittest.IsolatedAsyncioTestCase):
+    async def test_finds_device_on_zll_channels_and_restores(self):
+        t = FakeTransport(responder=_responder)
+        devices = await scan(t, timeout=0.05, transaction_id=0x12345678)
+        broadcasts = [(c, z) for k, c, z in t.sent if k == "broadcast"]
+        self.assertEqual([c for c, _ in broadcasts], [11, 15, 20, 25])
+        self.assertEqual(len(devices), 1)
+        dev = devices[0]
+        self.assertEqual(dev.src_ext, DEVICE_EXT)
+        self.assertEqual(dev.channel, 11)
+        self.assertTrue(dev.response.factory_new)
+        self.assertEqual(t.restored, 1)
+
+    async def test_ignores_foreign_transaction_and_garbage(self):
+        t = FakeTransport()
+
+        def responder(kind, target, zcl):
+            frame = ZclFrame.decode(zcl)
+            tx = int.from_bytes(frame.payload[:4], "little")
+            other = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(tx + 1)).encode()
+            return [
+                ReceivedFrame(channel=target, rssi=-40, src_ext=DEVICE_EXT, data=b"garbage"),
+                ReceivedFrame(channel=target, rssi=-40, src_ext=DEVICE_EXT, data=other),
+            ]
+
+        t._responder = responder
+        self.assertEqual(await scan(t, timeout=0.03, transaction_id=5), [])
+
+    async def test_skips_frames_without_sender(self):
+        t = FakeTransport()
+
+        def responder(kind, target, zcl):
+            frame = ZclFrame.decode(zcl)
+            tx = int.from_bytes(frame.payload[:4], "little")
+            reply = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(tx)).encode()
+            return [ReceivedFrame(channel=target, rssi=-40, src_ext=None, data=reply)]
+
+        t._responder = responder
+        self.assertEqual(await scan(t, timeout=0.03, transaction_id=5), [])
+
+
+class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
+    async def test_identify_sends_scan_then_identify_unicast(self):
+        t = FakeTransport(responder=_responder)
+        await identify(t, DEVICE_EXT, 11, transaction_id=7)
+        kinds = [(k, target, ZclFrame.decode(z).command) for k, target, z in t.sent]
+        self.assertEqual(kinds[0][0], "broadcast")
+        self.assertEqual(kinds[-1], ("unicast", DEVICE_EXT, ZllCommand.IDENTIFY_REQUEST))
+        frame = ZclFrame.decode(t.sent[-1][2])
+        self.assertEqual(IdentifyRequest.decode(frame.payload), IdentifyRequest(7, 0xFFFF))
+
+    async def test_factory_reset_flow(self):
+        t = FakeTransport(responder=_responder)
+        await factory_reset(t, DEVICE_EXT, 11, transaction_id=9, identify_wait=0)
+        cmds = [ZclFrame.decode(z).command for k, _, z in t.sent if k == "unicast"]
+        self.assertEqual(cmds, [ZllCommand.IDENTIFY_REQUEST, ZllCommand.RESET_TO_FACTORY_NEW_REQUEST])
+        reset_frame = ZclFrame.decode(t.sent[-1][2])
+        self.assertEqual(ResetToFactoryNewRequest.decode(reset_frame.payload), ResetToFactoryNewRequest(9))
+        self.assertEqual(t.sent[-1][1], DEVICE_EXT)
+        self.assertEqual(t.restored, 1)
+
+    async def test_factory_reset_refuses_unknown_device(self):
+        t = FakeTransport(responder=_responder)
+        with self.assertRaises(ResetRefused):
+            await factory_reset(t, 0x00158D0009999999, 11, transaction_id=9, identify_wait=0)
+        self.assertEqual([k for k, _, _ in t.sent if k == "unicast"], [])
+        self.assertEqual(t.restored, 1)
+
+    async def test_factory_reset_refuses_wrong_channel(self):
+        t = FakeTransport(responder=_responder)
+        with self.assertRaises(ResetRefused):
+            await factory_reset(t, DEVICE_EXT, 15, transaction_id=9, identify_wait=0)
+        self.assertEqual([k for k, _, _ in t.sent if k == "unicast"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

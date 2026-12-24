@@ -1,0 +1,11 @@
+{
+  "domain": "touchlink",
+  "name": "Touchlink (ZLL)",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["zha"],
+  "documentation": "https://example.invalid/touchlink",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,184 @@
+<title>Безопасная отвязка Touchlink</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Схема безопасного сценария отвязки устройств Touchlink через ZHA: скан, выбор одного устройства, identify, защищённый factory reset. Flowchart и предохранители.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap&subset=cyrillic">
+<style>
+  :root {
+    --bg: #f7f8f6;
+    --surface: #ffffff;
+    --fg: #1c2421;
+    --muted: #5b6762;
+    --line: #cfd8d4;
+    --accent: #145c54;
+    --accent-soft: #e2efec;
+    --danger: #b42318;
+    --danger-soft: #fbe9e7;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-head: "Space Grotesk", "Inter", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12171a;
+      --surface: #1a2124;
+      --fg: #e4eae7;
+      --muted: #9aa8a3;
+      --line: #33403f;
+      --accent: #6fd4c4;
+      --accent-soft: #1d3230;
+      --danger: #ff8f80;
+      --danger-soft: #3a201d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12171a;
+    --surface: #1a2124;
+    --fg: #e4eae7;
+    --muted: #9aa8a3;
+    --line: #33403f;
+    --accent: #6fd4c4;
+    --accent-soft: #1d3230;
+    --danger: #ff8f80;
+    --danger-soft: #3a201d;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    line-height: 1.55;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  main { max-width: 960px; margin-inline: auto; padding-block: 32px 56px; display: grid; gap: 28px; }
+  h1 { font-family: var(--font-head); font-size: clamp(1.6rem, 3.5vw, 2.2rem); line-height: 1.15; margin: 0; text-wrap: balance; }
+  h2 { font-family: var(--font-head); font-size: 1.15rem; margin: 0 0 8px; }
+  p { margin: 0; max-width: 68ch; }
+  .lead { color: var(--muted); font-size: 1.02rem; }
+  figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; overflow-x: auto; }
+  svg { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 12px; max-width: 78ch; }
+  .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+  .box-read { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+  .box-danger { fill: var(--danger-soft); stroke: var(--danger); stroke-width: 1.5; }
+  .arrow { stroke: var(--muted); stroke-width: 1.6; fill: none; marker-end: url(#arr); }
+  .arrow-danger { stroke: var(--danger); stroke-width: 1.6; fill: none; marker-end: url(#arrd); }
+  .tag { font: 600 10px var(--font-body); fill: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .t1 { font: 600 13px var(--font-body); fill: var(--fg); }
+  .t2 { font: 400 11.5px var(--font-body); fill: var(--muted); }
+  .td { font: 600 12px var(--font-body); fill: var(--danger); }
+  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .rule { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+  .rule strong { font-weight: 600; }
+  .rule span { color: var(--muted); font-size: 0.92rem; }
+  .rule.bad { border-color: var(--danger); }
+  .rule.bad strong { color: var(--danger); }
+  code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.88em; background: var(--accent-soft); color: var(--accent); padding: 1px 5px; border-radius: 4px; }
+  ol { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; max-width: 72ch; }
+</style>
+
+<main>
+  <header style="display:grid;gap:8px">
+    <h1>Безопасная отвязка Touchlink</h1>
+    <p class="lead">Сценарий для многих устройств: одно действие меняет только одно устройство, которое вы выбрали и подтвердили физически. Сканирование и identify ничего не ломают; reset уходит строго unicast на конкретный IEEE-адрес.</p>
+  </header>
+
+  <figure>
+    <svg viewBox="0 0 900 620" role="img" aria-label="Блок-схема: scan находит устройства, пользователь выбирает одно, identify подтверждает его, защищённый factory reset отправляется только этому устройству; при любом несоответствии операция останавливается и ничего не отправляется.">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+        </marker>
+        <marker id="arrd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--danger)"/>
+        </marker>
+      </defs>
+
+      <!-- main flow: x=24..404 -->
+      <rect class="box box-read" x="24" y="12" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="30">шаг 1 · только чтение</text>
+      <text class="t1" x="40" y="49">touchlink.scan — broadcast Scan Request</text>
+
+      <line class="arrow" x1="214" y1="66" x2="214" y2="92"/>
+      <rect class="box box-read" x="24" y="94" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="112">шаг 2 · только чтение</text>
+      <text class="t1" x="40" y="131">Список: ext-адрес, канал, factory_new</text>
+
+      <line class="arrow" x1="214" y1="148" x2="214" y2="174"/>
+      <rect class="box" x="24" y="176" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="194">шаг 3 · решение человека</text>
+      <text class="t1" x="40" y="213">Выбрать ОДНО устройство из списка</text>
+
+      <line class="arrow" x1="214" y1="230" x2="214" y2="256"/>
+      <rect class="box" x="24" y="258" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="276">шаг 4 · проверка вслепую</text>
+      <text class="t1" x="40" y="295">touchlink.identify → лампа мигает?</text>
+      <line class="arrow-danger" x1="404" y1="285" x2="452" y2="285"/>
+      <text class="td" x="410" y="278">нет</text>
+      <rect class="box box-danger" x="454" y="262" width="420" height="46" rx="8"/>
+      <text class="td" x="470" y="282">Стоп. Это не то устройство</text>
+      <text class="t2" x="470" y="298">ничего не отправлено, вернуться к шагу 2</text>
+
+      <line class="arrow" x1="214" y1="312" x2="214" y2="338"/>
+      <text class="t2" x="224" y="331">да</text>
+      <rect class="box" x="24" y="340" width="380" height="62" rx="8"/>
+      <text class="tag" x="40" y="358">шаг 5 · предохранитель</text>
+      <text class="t1" x="40" y="377">factory_reset: скан на канале,</text>
+      <text class="t1" x="40" y="393">устройство ответило именно это?</text>
+      <line class="arrow-danger" x1="404" y1="371" x2="452" y2="371"/>
+      <text class="td" x="410" y="364">нет</text>
+      <rect class="box box-danger" x="454" y="348" width="420" height="46" rx="8"/>
+      <text class="td" x="470" y="368">ResetRefused — исключение</text>
+      <text class="t2" x="470" y="384">unicast не отправлялся</text>
+
+      <line class="arrow" x1="214" y1="402" x2="214" y2="428"/>
+      <text class="t2" x="224" y="421">да</text>
+      <rect class="box" x="24" y="430" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="448">шаг 6 · изменение</text>
+      <text class="t1" x="40" y="467">unicast identify → 2 с → unicast reset</text>
+
+      <line class="arrow" x1="214" y1="484" x2="214" y2="510"/>
+      <rect class="box box-read" x="24" y="512" width="380" height="54" rx="8"/>
+      <text class="tag" x="40" y="530">шаг 7 · в ZHA</text>
+      <text class="t1" x="40" y="549">Устройство factory-new → permit join</text>
+
+      <!-- safety column -->
+      <rect x="454" y="12" width="420" height="232" rx="10" fill="none" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text class="tag" x="472" y="34">почему массовый сброс невозможен</text>
+      <text class="t1" x="472" y="60">Reset уходит только unicast</text>
+      <text class="t2" x="472" y="78">на один IEEE-адрес, который вы ввели.</text>
+      <text class="t1" x="472" y="108">Broadcast-reset не реализован</text>
+      <text class="t2" x="472" y="126">в библиотеке нет команды «сбросить всех».</text>
+      <text class="t1" x="472" y="156">Без ответа на scan — отказ</text>
+      <text class="t2" x="472" y="174">чужой адрес или не тот канал = ResetRefused.</text>
+      <text class="t1" x="472" y="204">Каждое устройство — отдельный вызов</text>
+      <text class="t2" x="472" y="222">один reset = одно устройство.</text>
+    </svg>
+    <figcaption>Основной путь слева, красные ветки — места, где операция останавливается до отправки команды изменения. Шаги 1–2 и 7 ничего не меняют; меняет что-либо только шаг 6.</figcaption>
+  </figure>
+
+  <section>
+    <h2>Порядок работы для парка устройств</h2>
+    <ol>
+      <li>Вызываете <code>touchlink.scan</code> и сохраняете список: <code>extended_address</code>, <code>channel</code>, <code>factory_new</code>.</li>
+      <li>Берёте <strong>одну</strong> строку и подставляете её в <code>touchlink.identify</code> (поля <code>extended_address</code>, <code>channel</code>).</li>
+      <li>Смотрите на устройство: мигает или пищит — значит, адрес верный. Нет реакции — устройство не трогаем.</li>
+      <li>Только после подтверждения вызываете <code>touchlink.factory_reset</code> с теми же двумя полями. Сервис сам повторяет scan и отказывается, если устройство не ответило на этом канале.</li>
+      <li>Повторно запускаете <code>touchlink.scan</code>: сброшенное устройство либо исчезло из списка, либо показывает <code>factory_new: true</code>.</li>
+      <li>Включаете permit join в ZHA и привязываете устройство штатно. Затем переходите к следующей строке списка.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Правила, которые нельзя нарушать</h2>
+    <div class="rules">
+      <div class="rule"><strong>Один вызов — одно устройство</strong><span>Не делайте цикл по всему списку scan. Отвязали — проверили, что привязалось в ZHA, потом следующий.</span></div>
+      <div class="rule"><strong>Сначала identify, потом reset</strong><span>Мигание — единственная физическая проверка, что адрес относится к нужной лампе.</span></div>
+      <div class="rule"><strong>Канал из результата scan</strong><span>Не угадывайте канал: неверный канал даёт отказ, а не сброс соседа.</span></div>
+      <div class="rule bad"><strong>Не отправлять reset на broadcast-адрес</strong><span>Ни <code>0xFFFF</code>, ни «первое ответившее». В интеграции такого режима нет и не должно появиться.</span></div>
+      <div class="rule"><strong>После reset — сразу permit join</strong><span>Factory-new устройство ищет сеть. Если в этот момент открыт join у чужого шлюза, оно может уйти туда.</span></div>
+      <div class="rule"><strong>Сбой питания или перезапуск HA</strong><span>Прерывайтесь и начинайте снова со scan: неподтверждённый список устройств не используйте.</span></div>
+    </div>
+  </section>
+</main>

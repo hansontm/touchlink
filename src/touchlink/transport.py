@@ -1,0 +1,70 @@
+"""Transport abstraction over coordinator adapters (ezsp, fake)."""
+
+from __future__ import annotations
+
+import asyncio
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ReceivedFrame:
+    channel: int
+    rssi: int
+    src_ext: int | None
+    data: bytes  # ZCL frame
+
+
+class Transport(ABC):
+    """Sends/receives ZLL inter-PAN ZCL frames, handles channel switching."""
+
+    @abstractmethod
+    async def set_channel(self, channel: int) -> None: ...
+
+    @abstractmethod
+    async def restore_channel(self) -> None: ...
+
+    @abstractmethod
+    async def send_interpan_broadcast(self, channel: int, zcl: bytes) -> None: ...
+
+    @abstractmethod
+    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> None: ...
+
+    @abstractmethod
+    async def receive_interpan(self) -> ReceivedFrame:
+        """Wait for the next received inter-PAN frame."""
+
+
+class FakeTransport(Transport):
+    """In-memory transport for tests and for the offline spike."""
+
+    def __init__(self, responder=None):
+        self.sent: list[tuple[str, int, bytes]] = []
+        self.channel: int | None = None
+        self.restored = 0
+        self._inbox: asyncio.Queue[ReceivedFrame] = asyncio.Queue()
+        self._responder = responder
+
+    async def set_channel(self, channel: int) -> None:
+        self.channel = channel
+
+    async def restore_channel(self) -> None:
+        self.restored += 1
+
+    async def send_interpan_broadcast(self, channel: int, zcl: bytes) -> None:
+        self.sent.append(("broadcast", channel, zcl))
+        if self._responder is not None:
+            for frame in self._responder("broadcast", channel, zcl) or ():
+                await self._inbox.put(frame)
+
+    async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> None:
+        self.sent.append(("unicast", dst_ext, zcl))
+        if self._responder is not None:
+            for frame in self._responder("unicast", dst_ext, zcl) or ():
+                await self._inbox.put(frame)
+
+    async def receive_interpan(self) -> ReceivedFrame:
+        return await self._inbox.get()
+
+    def inject(self, frame: ReceivedFrame) -> None:
+        self._inbox.put_nowait(frame)
