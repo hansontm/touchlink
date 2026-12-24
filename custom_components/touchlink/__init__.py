@@ -65,11 +65,11 @@ def _to_int(value) -> int:
     if isinstance(value, int):
         return int(value)
     if isinstance(value, (bytes, bytearray)):
-        return int.from_bytes(value, "little")
+        return int.from_bytes(value, "big")
     serialize = getattr(value, "serialize", None)
     if callable(serialize):
         try:
-            return int.from_bytes(serialize(), "little")
+            return int.from_bytes(serialize(), "big")
         except Exception:  # noqa: BLE001
             pass
     return int(str(value).replace(":", "").replace("0x", ""), 16)

@@ -16,9 +16,9 @@ import secrets
 from dataclasses import dataclass
 
 from .const import (
+    SCAN_CHANNELS,
     SCAN_REQUEST_TOUCHLINK_INFO,
     SCAN_REQUEST_ZIGBEE_INFO,
-    ZLL_CHANNELS,
     ZllCommand,
 )
 from .frames import (
@@ -87,7 +87,7 @@ async def _scan_on_channel(
 async def scan(
     transport: Transport,
     *,
-    channels: tuple[int, ...] = ZLL_CHANNELS,
+    channels: tuple[int, ...] = SCAN_CHANNELS,
     timeout: float = 0.5,
     transaction_id: int | None = None,
 ) -> list[DiscoveredDevice]:

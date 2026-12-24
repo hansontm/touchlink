@@ -7,6 +7,9 @@ ZLL_COMMISSIONING_CLUSTER = 0x1000
 
 ZLL_CHANNELS = (11, 15, 20, 25)
 
+# Full scan order used by zigbee-herdsman touchlink: ZLL channels first, then the rest.
+SCAN_CHANNELS = (11, 15, 20, 25, 12, 13, 14, 16, 17, 18, 19, 21, 22, 23, 24, 26)
+
 # ZCL frame control used by herdsman for touchlink frames:
 # specific (0x01) | disable default response (0x10)
 ZCL_FC_TOUCHLINK = 0x11

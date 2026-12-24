@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "touchlink"))
 
-from touchlink.const import ZllCommand
+from touchlink.const import SCAN_CHANNELS, ZllCommand
 from touchlink.frames import (
     IdentifyRequest,
     ResetToFactoryNewRequest,
@@ -57,7 +57,8 @@ class TestScan(unittest.IsolatedAsyncioTestCase):
         t = FakeTransport(responder=_responder)
         devices = await scan(t, timeout=0.05, transaction_id=0x12345678)
         broadcasts = [(c, z) for k, c, z in t.sent if k == "broadcast"]
-        self.assertEqual([c for c, _ in broadcasts], [11, 15, 20, 25])
+        self.assertEqual([c for c, _ in broadcasts], list(SCAN_CHANNELS))
+        self.assertEqual(list(SCAN_CHANNELS)[:4], [11, 15, 20, 25])
         self.assertEqual(len(devices), 1)
         dev = devices[0]
         self.assertEqual(dev.src_ext, DEVICE_EXT)

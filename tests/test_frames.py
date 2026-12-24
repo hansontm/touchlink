@@ -14,7 +14,7 @@ from touchlink.frames import (
     ZclFrame,
     build_command,
 )
-from touchlink.mac import build_broadcast, build_unicast
+from touchlink.mac import build_broadcast, build_unicast, parse_interpan
 
 # Expected values mirrored from zigbee-herdsman (zspec/zcl + ezsp driver)
 EXPECTED_BROADCAST_HEADER = bytes.fromhex(
@@ -71,6 +71,23 @@ class TestEmberRawFrames(unittest.TestCase):
         raw = build_unicast(0x1122334455667788, 0x1234, 0x0807060504030201, b"\xcc", seq=9)
         self.assertEqual(raw[:30], EXPECTED_UNICAST_HEADER)
         self.assertEqual(raw[30:], b"\xcc")
+
+    def test_parse_interpan_unicast_roundtrip(self):
+        # The NCP hands the received frame back in the same EmberIeeeRawFrame layout.
+        raw = build_unicast(0x0807060504030201, 0x1234, 0x1122334455667788, b"\x11\x00\x01", seq=5)
+        self.assertEqual(parse_interpan(raw), (0x0807060504030201, b"\x11\x00\x01"))
+
+    def test_parse_interpan_broadcast_roundtrip(self):
+        raw = build_broadcast(0x00158D0001234567, 0x1234, b"\x11\x00\x01", seq=5)
+        self.assertEqual(parse_interpan(raw), (0x00158D0001234567, b"\x11\x00\x01"))
+
+    def test_parse_interpan_rejects_other_profile_or_short(self):
+        raw = build_broadcast(1, 0x1234, b"\x00", seq=1)
+        bad = bytearray(raw)
+        bad[22:24] = (0x0000).to_bytes(2, "little")  # profileId
+        self.assertIsNone(parse_interpan(bytes(bad)))
+        self.assertIsNone(parse_interpan(raw[:10]))
+        self.assertIsNone(parse_interpan(b""))
 
 
 class TestPayloads(unittest.TestCase):

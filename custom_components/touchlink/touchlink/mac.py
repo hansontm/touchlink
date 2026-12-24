@@ -65,3 +65,49 @@ def build_unicast(src_ieee: int, pan_id: int, dst_ieee: int, zcl: bytes, seq: in
         ZLL_COMMISSIONING_CLUSTER,
         ZLL_PROFILE_ID,
     ) + zcl
+
+
+_MAC_ACK_REQUEST = 0x0020
+_DEST_MODE_SHORT = 0b10
+_DEST_MODE_LONG = 0b11
+_SOURCE_MODE_LONG = 0b11
+
+
+def parse_interpan(data: bytes) -> tuple[int, bytes] | None:
+    """Parse an Inter-PAN frame as delivered by EZSP macFilterMatchMessageHandler.
+
+    The NCP hands over the full 802.15.4 frame (same layout herdsman parses in
+    ezsp.ts / driver.ts): MAC header, stub NWK header, Inter-PAN APS header
+    (cluster + profile) and the ZCL payload. Returns (source EUI64 as int,
+    ZCL bytes) for ZLL Commissioning frames, else None.
+    """
+    if len(data) < 3 + 2 + 2 + 2 + 8 + 2 + 1 + 4:
+        return None
+    fc = struct.unpack_from("<H", data, 0)[0] & ~_MAC_ACK_REQUEST
+    pos = 3  # fc + sequence
+    pos += 2  # dest PAN
+    dest_mode = (fc >> 10) & 0x3
+    if dest_mode == _DEST_MODE_SHORT:
+        pos += 2
+    elif dest_mode == _DEST_MODE_LONG:
+        pos += 8
+    else:
+        return None
+    if ((fc >> 14) & 0x3) != _SOURCE_MODE_LONG:
+        return None
+    if len(data) < pos + 2 + 8 + 2 + 1 + 4:
+        return None
+    pos += 2  # source PAN
+    # EUI-64 goes on air least-significant byte first (EmberEUI64.serialize reverses).
+    src_ext = int.from_bytes(data[pos : pos + 8], "little")
+    pos += 8
+    nwk_fc = struct.unpack_from("<H", data, pos)[0]
+    pos += 2
+    if nwk_fc != NWK_FC_INTERPAN:
+        return None
+    pos += 1  # APS frame control
+    cluster_id, profile_id = struct.unpack_from("<HH", data, pos)
+    pos += 4
+    if profile_id != ZLL_PROFILE_ID or cluster_id != ZLL_COMMISSIONING_CLUSTER:
+        return None
+    return src_ext, data[pos:]
