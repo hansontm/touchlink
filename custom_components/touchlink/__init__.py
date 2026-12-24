@@ -1,16 +1,12 @@
 """Touchlink integration for ZHA (EZSP / Sonoff-E).
 
-Services:
-  touchlink.scan          - scan ZLL channels, fires event touchlink_scan_result
-  touchlink.identify      - blink/beep a device (fields: extended_address, channel)
-  touchlink.factory_reset - unbind a device (fields: extended_address, channel);
-                            DESTRUCTIVE: the device leaves its network.
+UI: sidebar panel "Touchlink" (scan, identify, factory reset with confirmation).
+Services: touchlink.scan, touchlink.identify, touchlink.factory_reset.
 """
 
 from __future__ import annotations
 
 import logging
-import sys
 from pathlib import Path
 
 import voluptuous as vol
@@ -21,12 +17,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 
 DOMAIN = "touchlink"
+PANEL_URL = "touchlink"
 _LOGGER = logging.getLogger(__name__)
-
-# Library is copied next to custom_components in /config (see README).
-_SRC = Path(__file__).resolve().parents[2] / "src"
-if _SRC.is_dir() and str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
 
 DEVICE_SCHEMA = vol.Schema(
     {vol.Required("extended_address"): cv.string, vol.Required("channel"): cv.positive_int}
@@ -41,7 +33,7 @@ def _parse_ext(value: str) -> int:
 
 
 def _make_transport(hass: HomeAssistant):
-    from touchlink.backends.ezsp import EzspTransport
+    from .touchlink.backends.ezsp import EzspTransport
 
     zha_data = hass.data.get("zha")
     gateway = getattr(zha_data, "gateway", None)
@@ -72,8 +64,8 @@ def _make_transport(hass: HomeAssistant):
     return EzspTransport(ezsp, ieee=ieee, pan_id=pan_id, channel=channel)
 
 
-async def _scan(hass: HomeAssistant, call: ServiceCall) -> dict:
-    from touchlink.scenarios import scan
+async def async_do_scan(hass: HomeAssistant) -> dict:
+    from .touchlink.scenarios import scan
 
     transport = _make_transport(hass)
     try:
@@ -98,30 +90,64 @@ async def _scan(hass: HomeAssistant, call: ServiceCall) -> dict:
     return {"devices": results}
 
 
-async def _identify(hass: HomeAssistant, call: ServiceCall) -> None:
-    from touchlink.scenarios import identify
+async def async_do_identify(hass: HomeAssistant, extended_address: str, channel: int) -> None:
+    from .touchlink.scenarios import identify
 
     transport = _make_transport(hass)
     try:
-        await identify(transport, _parse_ext(call.data["extended_address"]), int(call.data["channel"]))
+        await identify(transport, _parse_ext(extended_address), int(channel))
     finally:
         transport.close()
 
 
-async def _factory_reset(hass: HomeAssistant, call: ServiceCall) -> None:
-    from touchlink.scenarios import factory_reset
+async def async_do_factory_reset(hass: HomeAssistant, extended_address: str, channel: int) -> None:
+    from .touchlink.scenarios import factory_reset
 
     transport = _make_transport(hass)
     try:
-        await factory_reset(transport, _parse_ext(call.data["extended_address"]), int(call.data["channel"]))
+        await factory_reset(transport, _parse_ext(extended_address), int(channel))
     finally:
         transport.close()
+
+
+async def _scan_service(hass: HomeAssistant, call: ServiceCall) -> dict:
+    return await async_do_scan(hass)
+
+
+async def _identify_service(hass: HomeAssistant, call: ServiceCall) -> None:
+    await async_do_identify(hass, call.data["extended_address"], call.data["channel"])
+
+
+async def _factory_reset_service(hass: HomeAssistant, call: ServiceCall) -> None:
+    await async_do_factory_reset(hass, call.data["extended_address"], call.data["channel"])
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    hass.services.async_register(DOMAIN, "scan", _scan, schema=vol.Schema({}))
-    hass.services.async_register(DOMAIN, "identify", _identify, schema=DEVICE_SCHEMA)
-    hass.services.async_register(DOMAIN, "factory_reset", _factory_reset, schema=DEVICE_SCHEMA)
+    hass.services.async_register(DOMAIN, "scan", _scan_service, schema=vol.Schema({}))
+    hass.services.async_register(DOMAIN, "identify", _identify_service, schema=DEVICE_SCHEMA)
+    hass.services.async_register(DOMAIN, "factory_reset", _factory_reset_service, schema=DEVICE_SCHEMA)
+
+    from .websocket_api import async_register_websocket_api
+
+    async_register_websocket_api(hass)
+
+    from homeassistant.components import panel_custom
+    from homeassistant.components.http import StaticPathConfig
+
+    frontend_dir = Path(__file__).parent / "frontend"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(f"/{PANEL_URL}", str(frontend_dir), False)]
+    )
+    await panel_custom.async_register_panel(
+        hass,
+        webcomponent_name="touchlink-panel",
+        frontend_url_path=PANEL_URL,
+        sidebar_title="Touchlink",
+        sidebar_icon="mdi:zigbee",
+        module_url=f"/{PANEL_URL}/touchlink-panel.js",
+        config={},
+        require_admin=True,
+    )
     return True
 
 
