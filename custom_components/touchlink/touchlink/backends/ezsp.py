@@ -25,7 +25,7 @@ import struct
 from typing import Any
 
 from ..const import ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
-from ..mac import build_broadcast, build_unicast, parse_interpan, zigpy_int
+from ..mac import build_broadcast, build_color_unicast, build_unicast, parse_interpan, zigpy_int
 from ..transport import ReceivedFrame, Transport
 
 LOGGER = logging.getLogger(__name__)
@@ -274,6 +274,11 @@ class EzspTransport(Transport):
         """Send unicast; returns True if the NCP confirmed MAC ACK, None if unknown."""
         frame = build_unicast(self._ieee, self._pan_id, dst_ext, zcl, self._next_seq())
         LOGGER.debug("Touchlink: TX unicast to %016x (%d bytes): %s", dst_ext, len(frame), frame.hex())
+        return await self._send_raw(frame)
+
+    async def send_color_unicast(self, dst_ext: int) -> bool | None:
+        frame = build_color_unicast(self._ieee, self._pan_id, dst_ext, self._next_seq())
+        LOGGER.debug("Inter-PAN: TX Move to Color to %016x: %s", dst_ext, frame.hex())
         return await self._send_raw(frame)
 
     # rawTransmitCompleteHandler status codes that unambiguously mean the

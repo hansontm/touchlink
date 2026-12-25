@@ -4,6 +4,10 @@ from enum import IntEnum
 
 ZLL_PROFILE_ID = 0xC05E
 ZLL_COMMISSIONING_CLUSTER = 0x1000
+COLOR_CONTROL_CLUSTER = 0x0300
+MOVE_TO_COLOR = 0x07  # Only on Color Control. On Commissioning this would be a reset!
+RED_X = 0xA000
+RED_Y = 0x5000
 
 ZLL_CHANNELS = (11, 15, 20, 25)
 

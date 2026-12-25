@@ -134,6 +134,25 @@ async def identify(
         await transport.restore_channel()
 
 
+async def color_identify(
+    transport: Transport, src_ext: int, channel: int, *, transaction_id: int | None = None
+) -> bool | None:
+    """Send Color Control Move to Color after confirming the unknown target is present."""
+    if not valid_target(src_ext) or channel not in SCAN_CHANNELS:
+        raise ValueError("Invalid color identify target")
+    if transaction_id is None:
+        transaction_id = new_transaction_id()
+    try:
+        found = await _scan_on_channel(transport, channel, transaction_id, timeout=0.5, target=src_ext)
+        if not found:
+            raise RuntimeError(
+                f"{src_ext:016x} не ответило на повторное сканирование канала {channel}. Цвет не изменён."
+            )
+        return await transport.send_color_unicast(src_ext)
+    finally:
+        await transport.restore_channel()
+
+
 async def factory_reset(
     transport: Transport,
     src_ext: int,

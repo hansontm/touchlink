@@ -125,6 +125,7 @@ const ICONS = {
   scan: '<circle cx="12" cy="12" r="9"/><path d="M12 12l6.4-6.4M12 7a5 5 0 1 0 5 5"/>',
   network: '<circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 8v4M5 15v-3h14v3"/>',
   bulb: '<path d="M9 17c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8zM10 21h4M12 17v-5l-2-2m2 2 2-2"/>',
+  color: '<path d="M12 3a9 9 0 1 0 0 18c2 0 3-2 2-3.5S14 14 16 14h2a3 3 0 0 0 3-3c0-4-4-8-9-8Z"/><circle cx="7" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/>',
   unlink: '<path d="M8 10l-3 3a4.25 4.25 0 0 0 6 6l3-3m-4-8 3-3a4.25 4.25 0 0 1 6 6l-3 3M3 4l3 3M18 17l3 3"/>',
   warning: '<path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 10v4m0 3v.1"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.1"/>',
@@ -290,6 +291,21 @@ class TouchlinkPanel extends HTMLElement {
     }
   }
 
+  async _colorIdentify(dev) {
+    this._identified = null;
+    this._diag = null;
+    this._setStatus(`Запрашиваю красный цвет на ${dev.extended_address}…`);
+    const res = await this._call("touchlink/color_identify", dev);
+    if (res) {
+      this._diag = res.diag || null;
+      this._setStatus(
+        res.delivery_confirmed
+          ? `Координатор передал команду на ${dev.extended_address}. Проверьте, стала ли лампа красной. Она может игнорировать смену цвета вне своей сети.`
+          : `Передача команды смены цвета на ${dev.extended_address} не подтверждена.`
+      );
+    }
+  }
+
   async _reset(dev) {
     if (!this._canReset(dev)) return;
     const ok = window.confirm(
@@ -332,6 +348,7 @@ class TouchlinkPanel extends HTMLElement {
               ${d.in_zha ? '<span class="badge known">Известно ZHA</span>' : ""}</td>
           <td><div class="actions">
             <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${disabled}>${icon("bulb")}Мигнуть${d.in_zha ? " (Touchlink)" : ""}</button>
+            ${d.in_zha === false ? `<button data-act="color" data-ext="${d.extended_address}" data-ch="${d.channel}" title="Экспериментальная команда: установить красный цвет без автоматического возврата" ${disabled}>${icon("color")}Изменить цвет</button>` : ""}
             <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._canReset(d) ? "" : "disabled"}>${icon("unlink")}Отвязать…</button>
           </div></td>
         </tr>`
@@ -426,6 +443,7 @@ class TouchlinkPanel extends HTMLElement {
       btn.addEventListener("click", () => {
         const dev = { extended_address: btn.dataset.ext, channel: Number(btn.dataset.ch) };
         if (btn.dataset.act === "identify") this._identify(dev);
+        else if (btn.dataset.act === "color") this._colorIdentify(dev);
         else if (btn.dataset.act === "identify-zha") this._identifyZha(dev);
         else if (btn.dataset.act === "reset") this._reset(dev);
       });

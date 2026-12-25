@@ -11,7 +11,7 @@ from touchlink.frames import (
     ZclFrame,
     build_command,
 )
-from touchlink.scenarios import ResetRefused, ResetUnconfirmed, factory_reset, identify, scan
+from touchlink.scenarios import ResetRefused, ResetUnconfirmed, color_identify, factory_reset, identify, scan
 from touchlink.transport import FakeTransport, ReceivedFrame
 
 DEVICE_EXT = 0x00158D0001234567
@@ -94,6 +94,24 @@ class TestScan(unittest.IsolatedAsyncioTestCase):
 
 
 class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
+    async def test_color_only_after_fresh_response_and_no_retry(self):
+        for delivery in (True, None):
+            t = FakeTransport(responder=_responder, unicast_delivery=delivery)
+            self.assertIs(await color_identify(t, DEVICE_EXT, 11, transaction_id=7), delivery)
+            self.assertEqual([kind for kind, _, _ in t.sent], ["broadcast", "color"])
+            self.assertEqual(t.sent[1][1], DEVICE_EXT)
+            self.assertEqual(t.restored, 1)
+
+    async def test_color_requires_matching_ieee_channel_and_transaction(self):
+        t = FakeTransport(unicast_delivery=True)
+        for channel, addr, tx in [(11, DEVICE_EXT + 1, 7), (15, DEVICE_EXT, 7), (11, DEVICE_EXT, 6)]:
+            reply = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(tx)).encode()
+            t.inject(ReceivedFrame(channel, -50, addr, reply))
+        with self.assertRaisesRegex(RuntimeError, "не ответило"):
+            await color_identify(t, DEVICE_EXT, 11, transaction_id=7)
+        self.assertEqual([kind for kind, _, _ in t.sent], ["broadcast"])
+        self.assertEqual(t.restored, 1)
+
     async def test_identify_sends_scan_then_identify_unicast(self):
         t = FakeTransport(responder=_responder, unicast_delivery=True)
         self.assertIs(await identify(t, DEVICE_EXT, 11, transaction_id=7), True)

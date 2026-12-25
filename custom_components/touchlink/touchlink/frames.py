@@ -13,7 +13,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from .const import TOUCHLINK_IDENTIFY_DURATION, ZCL_FC_TOUCHLINK, ZllCommand
+from .const import MOVE_TO_COLOR, RED_X, RED_Y, TOUCHLINK_IDENTIFY_DURATION, ZCL_FC_TOUCHLINK, ZllCommand
 
 _ZCL_HEADER = struct.Struct("<BBB")
 _SCAN_REQUEST = struct.Struct("<IBB")
@@ -162,3 +162,9 @@ class ScanResponse:
 
 def build_command(tsn: int, command: ZllCommand, payload: bytes) -> ZclFrame:
     return ZclFrame(frame_control=ZCL_FC_TOUCHLINK, tsn=tsn & 0xFF, command=int(command), payload=payload)
+
+
+def move_to_red() -> bytes:
+    """Color Control uses X, Y and transition time, not a Touchlink transaction ID."""
+    payload = struct.pack("<HHH", RED_X, RED_Y, 0)
+    return ZclFrame(frame_control=0x11, tsn=0, command=MOVE_TO_COLOR, payload=payload).encode()

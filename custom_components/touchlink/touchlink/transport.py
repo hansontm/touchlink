@@ -6,6 +6,8 @@ import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from .frames import move_to_red
+
 
 @dataclass(frozen=True)
 class ReceivedFrame:
@@ -30,6 +32,10 @@ class Transport(ABC):
     @abstractmethod
     async def send_interpan_unicast(self, dst_ext: int, zcl: bytes) -> bool | None:
         """Send unicast InterPAN; True if delivery confirmed (MAC ACK), None if unknown."""
+
+    @abstractmethod
+    async def send_color_unicast(self, dst_ext: int) -> bool | None:
+        """Request red on Color Control, never on the commissioning cluster."""
 
     @abstractmethod
     async def receive_interpan(self) -> ReceivedFrame:
@@ -65,6 +71,10 @@ class FakeTransport(Transport):
         if self._responder is not None:
             for frame in self._responder("unicast", dst_ext, zcl) or ():
                 await self._inbox.put(frame)
+        return self.unicast_delivery
+
+    async def send_color_unicast(self, dst_ext: int) -> bool | None:
+        self.sent.append(("color", dst_ext, move_to_red()))
         return self.unicast_delivery
 
     async def receive_interpan(self) -> ReceivedFrame:

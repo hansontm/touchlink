@@ -9,7 +9,7 @@ from zigpy.zcl.clusters.general import Identify
 from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.foundation import Status
 
-from .const import IDENTIFY_SECONDS
+from .const import IDENTIFY_SECONDS, RED_X, RED_Y
 from .mac import valid_target, zigpy_int
 
 _LIGHT_ENDPOINTS = {
@@ -115,8 +115,8 @@ async def identify_joined(gateway, ieee: int) -> dict:
         command = "Move to Color (red)"
         try:
             response = await cluster.move_to_color(
-                color_x=0xA000,
-                color_y=0x5000,
+                color_x=RED_X,
+                color_y=RED_Y,
                 transition_time=0,
             )
         except TimeoutError as err:
@@ -130,7 +130,7 @@ async def identify_joined(gateway, ieee: int) -> dict:
             "diag": [
                 f"ZHA Color Identify: {ieee:016x}, cluster=0x0300, "
                 f"endpoint={getattr(getattr(cluster, 'endpoint', None), 'endpoint_id', None)}",
-                f"{command}: command=0x07, x=0xA000, y=0x5000, transition=0, status={status}",
+                f"{command}: command=0x07, x=0x{RED_X:04X}, y=0x{RED_Y:04X}, transition=0, status={status}",
             ],
         }
     cluster = identify_cluster(device)

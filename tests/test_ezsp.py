@@ -15,8 +15,10 @@ from touchlink.backends.ezsp import (
     EzspTransport,
     _encode_filters,
 )
+from touchlink.const import ZllCommand
+from touchlink.frames import ScanResponse, build_command
 from touchlink.mac import build_broadcast, build_unicast, parse_target, zigpy_int
-from touchlink.scenarios import factory_reset
+from touchlink.scenarios import color_identify, factory_reset
 from touchlink.transport import ReceivedFrame
 
 
@@ -101,6 +103,45 @@ class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
         unicast = build_unicast(1, 0x1234, ieee_int, b"")
         self.assertEqual(broadcast[9:17], bytes.fromhex("67452301008d1500"))
         self.assertEqual(unicast[5:13], bytes.fromhex("67452301008d1500"))
+
+    async def test_color_on_v19_never_sends_commissioning_reset(self):
+        ezsp = FakeEzsp(version=19)
+        device = 0x00124B000A9C7B2C
+        t = EzspTransport(ezsp, ieee=1, pan_id=0x1234, channel=15, restore_delay=0)
+        self.addCleanup(t.close)
+        reply = build_command(
+            0,
+            ZllCommand.SCAN_RESPONSE,
+            ScanResponse(
+                transaction_id=7,
+                rssi_correction=20,
+                zigbee_info=0,
+                zll_info=0x10,
+                key_bitmask=4,
+                response_id=1,
+                extended_pan_id=b"\0" * 8,
+                network_update_id=0,
+                logical_channel=11,
+                pan_id=0,
+                network_address=0,
+                num_sub_devices=1,
+                total_group_ids=0,
+                endpoint_id=11,
+                profile_id=0xC05E,
+                device_id=0x0102,
+                version=1,
+                group_id_count=0,
+            ).encode(),
+        ).encode()
+        t._queue.put_nowait(ReceivedFrame(11, -31, device, reply))
+        self.assertTrue(await color_identify(t, device, 11, transaction_id=7))
+        scan, color = [frame for frame, _, _ in ezsp.sent_extended]
+        self.assertEqual(scan[20:27], bytes.fromhex("00 10 5e c0 11 00 00"))
+        self.assertEqual(color[:2], bytes.fromhex("21 cc"))
+        self.assertEqual(color[5:13], device.to_bytes(8, "little"))
+        self.assertEqual(color[26:30], bytes.fromhex("00 03 5e c0"))
+        self.assertEqual(color[30:], bytes.fromhex("11 00 07 00 a0 00 50 00 00"))
+        self.assertEqual(ezsp.channels, [11, 15])
 
     async def test_reset_through_bellows_v19_wire_callbacks(self):
         ezsp = FakeEzsp(version=19)
