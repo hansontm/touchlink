@@ -4,8 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from zigpy.profiles import zha, zll
+from zigpy.zcl.clusters.general import Identify
+from zigpy.zcl.foundation import Status
+
 from .const import IDENTIFY_SECONDS
 from .mac import valid_target, zigpy_int
+
+_LIGHT_ENDPOINTS = {
+    (zha.PROFILE_ID, zha.DeviceType.ON_OFF_LIGHT),
+    (zha.PROFILE_ID, zha.DeviceType.DIMMABLE_LIGHT),
+    (zha.PROFILE_ID, zha.DeviceType.COLOR_DIMMABLE_LIGHT),
+    (zha.PROFILE_ID, zha.DeviceType.COLOR_TEMPERATURE_LIGHT),
+    (zha.PROFILE_ID, zha.DeviceType.EXTENDED_COLOR_LIGHT),
+    (zll.PROFILE_ID, zll.DeviceType.ON_OFF_LIGHT),
+    (zll.PROFILE_ID, zll.DeviceType.DIMMABLE_LIGHT),
+    (zll.PROFILE_ID, zll.DeviceType.COLOR_LIGHT),
+    (zll.PROFILE_ID, zll.DeviceType.COLOR_TEMPERATURE_LIGHT),
+    (zll.PROFILE_ID, zll.DeviceType.EXTENDED_COLOR_LIGHT),
+}
 
 
 def devices_by_ieee(gateway) -> dict[int, object]:
@@ -46,6 +63,13 @@ def identify_cluster(device):
     return None
 
 
+def _response_status(response):
+    status = getattr(response, "status", None)
+    if status is None and isinstance(response, (list, tuple)) and len(response) == 2:
+        return response[1]
+    return status
+
+
 async def identify_joined(gateway, ieee: int) -> dict:
     device = devices_by_ieee(gateway).get(ieee)
     if device is None:
@@ -53,16 +77,30 @@ async def identify_joined(gateway, ieee: int) -> dict:
     cluster = identify_cluster(device)
     if cluster is None:
         raise ValueError(f"Устройство {ieee:016x} не объявило сервер Identify (0x0003).")
+    ep = getattr(cluster, "endpoint", None)
+    profile = getattr(ep, "profile_id", None)
+    device_type = getattr(ep, "device_type", None)
+    diag = [
+        f"ZHA Identify: {ieee:016x}, cluster=0x0003, endpoint={getattr(ep, 'endpoint_id', None)}, "
+        f"profile={profile}, device_type={device_type}"
+    ]
+    blink = (profile, device_type) in _LIGHT_ENDPOINTS and callable(getattr(cluster, "trigger_effect", None))
     try:
-        response = await cluster.identify(identify_time=IDENTIFY_SECONDS)
+        if blink:
+            command = "Trigger Effect (Blink)"
+            response = await cluster.trigger_effect(
+                effect_id=Identify.EffectIdentifier.Blink, effect_variant=Identify.EffectVariant.Default
+            )
+            status = _response_status(response)
+            diag.append(f"{command}: command=0x40, status={status}")
+        # Trigger Effect is optional. Never repeat a successful or ambiguous request.
+        if not blink or status == Status.UNSUP_CLUSTER_COMMAND:
+            command = "Identify"
+            response = await cluster.identify(identify_time=IDENTIFY_SECONDS)
+            status = _response_status(response)
+            diag.append(f"{command}: command=0x00, duration={IDENTIFY_SECONDS}s, status={status}")
     except TimeoutError as err:
-        raise RuntimeError(f"Нет ответа ZHA на Identify от {ieee:016x}.") from err
-    status = getattr(response, "status", None)
-    if status is None and isinstance(response, (list, tuple)) and len(response) == 2:
-        status = response[1]
-    if status is not None and status != 0:
-        raise RuntimeError(f"ZHA: {ieee:016x} отклонило Identify: {status}")
-    return {
-        "zcl_confirmed": status == 0,
-        "diag": [f"ZHA Identify: {ieee:016x}, cluster=0x0003, duration={IDENTIFY_SECONDS}s, status={status}"],
-    }
+        raise RuntimeError(f"Нет ответа ZHA на {command} от {ieee:016x}.") from err
+    if status is not None and status != Status.SUCCESS:
+        raise RuntimeError(f"ZHA: {ieee:016x} отклонило {command}: {status}")
+    return {"zcl_confirmed": status == Status.SUCCESS, "command": command, "diag": diag}

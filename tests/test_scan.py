@@ -6,7 +6,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"
 
 from touchlink.const import SCAN_CHANNELS, ZllCommand
 from touchlink.frames import (
-    IdentifyRequest,
     ResetToFactoryNewRequest,
     ScanResponse,
     ZclFrame,
@@ -101,8 +100,8 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
         kinds = [(k, target, ZclFrame.decode(z).command) for k, target, z in t.sent]
         self.assertEqual(kinds[0][0], "broadcast")
         self.assertEqual(kinds[-1], ("unicast", DEVICE_EXT, ZllCommand.IDENTIFY_REQUEST))
-        frame = ZclFrame.decode(t.sent[-1][2])
-        self.assertEqual(IdentifyRequest.decode(frame.payload), IdentifyRequest(7, 5))
+        self.assertEqual(len(t.sent), 2)
+        self.assertEqual(t.sent[-1][2], bytes.fromhex("11 00 06 07 00 00 00 ff ff"))
         self.assertEqual(t.restored, 1)
 
     async def test_identify_requires_fresh_response_from_target_on_channel(self):

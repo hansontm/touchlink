@@ -3,7 +3,7 @@
 Flow follows zigbee-herdsman's controller/touchlink.ts:
   scan: per channel send Scan Request broadcast (fresh transaction id),
         collect Scan Responses within timeout;
-  identify: on the target's scan response, unicast a timed Identify Request;
+  identify: on the target's scan response, request its default indication;
   factory_reset: scan, identify, wait 2 s, Reset to Factory New unicast.
 After a factory reset the device leaves its network and becomes factory-new,
 so ZHA can pair it with normal commissioning.
@@ -16,7 +16,6 @@ import secrets
 from dataclasses import dataclass
 
 from .const import (
-    IDENTIFY_SECONDS,
     SCAN_CHANNELS,
     SCAN_REQUEST_TOUCHLINK_INFO,
     SCAN_REQUEST_ZIGBEE_INFO,
@@ -128,7 +127,7 @@ async def identify(
             raise RuntimeError(
                 f"{src_ext:016x} не ответило на повторное сканирование канала {channel}. Identify не отправлен."
             )
-        payload = IdentifyRequest(transaction_id, IDENTIFY_SECONDS).encode()
+        payload = IdentifyRequest(transaction_id).encode()
         zcl = build_command(0, ZllCommand.IDENTIFY_REQUEST, payload).encode()
         return await transport.send_interpan_unicast(src_ext, zcl)
     finally:

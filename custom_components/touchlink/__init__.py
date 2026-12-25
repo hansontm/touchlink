@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
-from .touchlink.const import IDENTIFY_SECONDS
+from .touchlink.const import TOUCHLINK_IDENTIFY_DURATION
 from .touchlink.mac import parse_target, valid_target, zigpy_int as _to_int
 from .touchlink.zha_devices import devices_by_ieee, identify_cluster, identify_joined
 
@@ -162,7 +162,10 @@ async def async_do_identify(hass: HomeAssistant, extended_address: str, channel:
     async with _radio(hass) as transport:
         delivery = await identify(transport, _parse_ext(extended_address), int(channel))
         diag = _collect_diag(transport)
-        diag.append(f"Touchlink Identify: {extended_address}, ch={channel}, duration={IDENTIFY_SECONDS}s")
+        diag.append(
+            f"Touchlink Identify: {extended_address}, ch={channel}, cluster=0x1000, "
+            f"command=0x06, duration=0x{TOUCHLINK_IDENTIFY_DURATION:04X} (device default)"
+        )
     _LOGGER.warning("Touchlink identify %s ch %s | diag: %s", extended_address, channel, diag)
     return {"ok": True, "delivery_confirmed": delivery is True, "diag": diag}
 

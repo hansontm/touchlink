@@ -21,7 +21,7 @@
       "touchlink/devices": { channel: 15, devices: [joined] },
       "touchlink/scan": { devices: [joined, other], diag: ["<diagnostic>"] },
       "touchlink/identify": { delivery_confirmed: true },
-      "touchlink/identify_zha": { zcl_confirmed: true },
+      "touchlink/identify_zha": { zcl_confirmed: true, command: "Trigger Effect (Blink)" },
     };
     const requests = [];
     panel.hass = { async callWS(msg) {
@@ -66,6 +66,7 @@
     await click("[data-act=identify-zha]");
     const last = requests.at(-1);
     check(last.type === "touchlink/identify_zha" && last.extended_address === joined.extended_address, "ZHA Identify");
+    check(find(".status").textContent.includes("Trigger Effect (Blink)"), "show actual ZHA command");
     check(!find("[data-act=reset]:enabled"), "ZHA Identify must not enable reset");
     await click("#zha");
     check(!find("[data-act=identify-zha]"), "hide ZHA list");

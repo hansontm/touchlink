@@ -26,7 +26,8 @@ ZLL_INFO_LINK_PRIORITY = 0x20
 ZLL_INFO_LINK_SECONDARY = 0x40
 ZLL_INFO_LINK_TERTIARY = 0x80
 
-IDENTIFY_SECONDS = 5
+IDENTIFY_SECONDS = 5  # ZHA Identify (cluster 0x0003)
+TOUCHLINK_IDENTIFY_DURATION = 0xFFFF  # ZLL: use the target's default duration
 
 
 class ZllCommand(IntEnum):

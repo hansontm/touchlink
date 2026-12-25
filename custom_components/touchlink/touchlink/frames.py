@@ -13,7 +13,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from .const import ZCL_FC_TOUCHLINK, ZllCommand
+from .const import TOUCHLINK_IDENTIFY_DURATION, ZCL_FC_TOUCHLINK, ZllCommand
 
 _ZCL_HEADER = struct.Struct("<BBB")
 _SCAN_REQUEST = struct.Struct("<IBB")
@@ -67,7 +67,7 @@ class ScanRequest:
 @dataclass(frozen=True)
 class IdentifyRequest:
     transaction_id: int
-    duration: int = 0xFFFF
+    duration: int = TOUCHLINK_IDENTIFY_DURATION
 
     def encode(self) -> bytes:
         return _IDENTIFY_REQUEST.pack(self.transaction_id, self.duration)

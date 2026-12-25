@@ -251,16 +251,17 @@ class TouchlinkPanel extends HTMLElement {
   async _identifyZha(dev) {
     this._identified = null;
     this._diag = null;
-    this._setStatus(`Отправляю Identify через ZHA на ${dev.extended_address}…`);
+    this._setStatus(`Запрашиваю индикацию через ZHA на ${dev.extended_address}…`);
     const res = await this._call("touchlink/identify_zha", {
       extended_address: dev.extended_address,
     });
     if (res) {
       this._diag = res.diag || null;
+      const command = res.command || "Identify";
       this._setStatus(
         res.zcl_confirmed
-          ? `${dev.extended_address} ответило на Identify через ZHA. Проверьте реакцию устройства.`
-          : `Identify через ZHA отправлен на ${dev.extended_address}, ответа ZCL нет.`
+          ? `${dev.extended_address} ответило на ${command} через ZHA. Проверьте реакцию устройства.`
+          : `Команда ${command} отправлена через ZHA на ${dev.extended_address}, ответа ZCL нет.`
       );
     }
   }

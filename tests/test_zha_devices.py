@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
 from zigpy.endpoint import Endpoint
+from zigpy.profiles import zha, zll
 from zigpy.types import EUI64
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import Identify
@@ -47,6 +48,49 @@ class TestZhaDevices(unittest.IsolatedAsyncioTestCase):
         args = ep.request.await_args.kwargs
         self.assertEqual(args["cluster"], 0x0003)
         self.assertEqual(args["data"], bytes.fromhex("01 11 00 05 00"))
+
+    async def test_light_uses_trigger_effect_blink(self):
+        ep = Endpoint(MagicMock(), 11)
+        ep.profile_id = zha.PROFILE_ID
+        ep.device_type = zha.DeviceType.ON_OFF_LIGHT
+        ep.device.get_sequence.return_value = 18
+        response = foundation.GENERAL_COMMANDS[foundation.GeneralCommand.Default_Response].schema
+        ep.request = AsyncMock(return_value=response(command_id=0x40, status=foundation.Status.SUCCESS))
+        ep.add_input_cluster(Identify.cluster_id)
+        device = NS(ieee=IEEE, endpoints={11: ep})
+        gateway = NS(application_controller=NS(devices={IEEE: device}))
+
+        result = await identify_joined(gateway, IEEE)
+
+        self.assertTrue(result["zcl_confirmed"])
+        self.assertEqual(result["command"], "Trigger Effect (Blink)")
+        ep.request.assert_awaited_once()
+        args = ep.request.await_args.kwargs
+        self.assertEqual(args["cluster"], 0x0003)
+        self.assertEqual(args["data"], bytes.fromhex("01 12 40 00 00"))
+
+    async def test_zll_light_falls_back_only_on_unsupported_effect(self):
+        cluster = NS(
+            endpoint=NS(profile_id=zll.PROFILE_ID, device_type=zll.DeviceType.COLOR_LIGHT),
+            trigger_effect=AsyncMock(return_value=(0x40, foundation.Status.UNSUP_CLUSTER_COMMAND)),
+            identify=AsyncMock(return_value=NS(status=foundation.Status.SUCCESS)),
+        )
+        gateway = NS(devices={IEEE: NS(ieee=IEEE, identify_cluster=cluster)})
+        result = await identify_joined(gateway, IEEE)
+        cluster.trigger_effect.assert_awaited_once()
+        cluster.identify.assert_awaited_once_with(identify_time=5)
+        self.assertTrue(result["zcl_confirmed"])
+        self.assertEqual(result["command"], "Identify")
+        self.assertIn("command=0x40", result["diag"][1])
+        self.assertIn("command=0x00", result["diag"][2])
+
+        cluster.identify.reset_mock()
+        cluster.trigger_effect.return_value = None
+        self.assertFalse((await identify_joined(gateway, IEEE))["zcl_confirmed"])
+        cluster.trigger_effect.side_effect = TimeoutError
+        with self.assertRaisesRegex(RuntimeError, "Нет ответа ZHA на Trigger Effect"):
+            await identify_joined(gateway, IEEE)
+        cluster.identify.assert_not_awaited()
 
     async def test_zha_rejection_and_unknown_response(self):
         cluster = NS(identify=AsyncMock(return_value=NS(status=foundation.Status.FAILURE)))
