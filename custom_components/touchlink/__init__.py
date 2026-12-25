@@ -22,7 +22,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .touchlink.const import TOUCHLINK_IDENTIFY_DURATION
 from .touchlink.mac import parse_target, valid_target, zigpy_int as _to_int
-from .touchlink.zha_devices import devices_by_ieee, identify_cluster, identify_joined
+from .touchlink.zha_devices import can_color_identify, devices_by_ieee, identify_cluster, identify_joined
 
 DOMAIN = "touchlink"
 PANEL_URL = "touchlink"
@@ -199,10 +199,12 @@ async def async_list_zha_devices(hass: HomeAssistant) -> dict:
 
     devices = []
     for ext, dev in devices_by_ieee(gateway).items():
+        color_identify = can_color_identify(dev)
         devices.append(
             {
                 "extended_address": f"{ext:016x}",
-                "can_identify": identify_cluster(dev) is not None,
+                "can_identify": identify_cluster(dev) is not None or color_identify,
+                "can_color_identify": color_identify,
                 "name": getattr(dev, "name", None) or "",
                 "model": getattr(dev, "model", None) or "",
                 "manufacturer": getattr(dev, "manufacturer", None) or "",

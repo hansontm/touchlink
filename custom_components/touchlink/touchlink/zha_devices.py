@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from zigpy.profiles import zha, zll
 from zigpy.zcl.clusters.general import Identify
+from zigpy.zcl.clusters.lighting import Color
 from zigpy.zcl.foundation import Status
 
 from .const import IDENTIFY_SECONDS
@@ -22,6 +23,11 @@ _LIGHT_ENDPOINTS = {
     (zll.PROFILE_ID, zll.DeviceType.COLOR_LIGHT),
     (zll.PROFILE_ID, zll.DeviceType.COLOR_TEMPERATURE_LIGHT),
     (zll.PROFILE_ID, zll.DeviceType.EXTENDED_COLOR_LIGHT),
+}
+
+_COLOR_IDENTIFY_MODELS = {
+    ("haipaitech", "vivi zlight"),
+    ("lifecontrol", "vivi zlight"),
 }
 
 
@@ -63,6 +69,34 @@ def identify_cluster(device):
     return None
 
 
+def color_cluster(device):
+    """Return a server Color Control cluster from a non-ZDO endpoint."""
+    for attr in ("color_control_cluster", "color_cluster"):
+        cluster = getattr(device, attr, None)
+        if cluster is not None:
+            return cluster
+    raw = getattr(device, "zigpy_device", None) or getattr(device, "_zigpy_device", device)
+    for ep_id, endpoint in getattr(raw, "endpoints", {}).items():
+        if ep_id == 0:
+            continue
+        ep = getattr(endpoint, "zigpy_endpoint", endpoint)
+        cluster = getattr(ep, "in_clusters", {}).get(Color.cluster_id)
+        if cluster is not None:
+            return cluster
+    return None
+
+
+def _uses_color_identify(device) -> bool:
+    manufacturer = str(getattr(device, "manufacturer", "") or "").strip().casefold()
+    model = str(getattr(device, "model", "") or "").strip().casefold()
+    return (manufacturer, model) in _COLOR_IDENTIFY_MODELS
+
+
+def can_color_identify(device) -> bool:
+    """Whether this known color lamp has the cluster needed for identification."""
+    return _uses_color_identify(device) and color_cluster(device) is not None
+
+
 def _response_status(response):
     status = getattr(response, "status", None)
     if status is None and isinstance(response, (list, tuple)) and len(response) == 2:
@@ -74,6 +108,31 @@ async def identify_joined(gateway, ieee: int) -> dict:
     device = devices_by_ieee(gateway).get(ieee)
     if device is None:
         raise ValueError(f"Адрес {ieee:016x} не найден в ZHA. Обновите список устройств.")
+    if _uses_color_identify(device):
+        cluster = color_cluster(device)
+        if cluster is None:
+            raise ValueError(f"Устройство {ieee:016x} не объявило сервер Color Control (0x0300).")
+        command = "Move to Color (red)"
+        try:
+            response = await cluster.move_to_color(
+                color_x=0xA000,
+                color_y=0x5000,
+                transition_time=0,
+            )
+        except TimeoutError as err:
+            raise RuntimeError(f"Нет ответа ZHA на {command} от {ieee:016x}.") from err
+        status = _response_status(response)
+        if status is not None and status != Status.SUCCESS:
+            raise RuntimeError(f"ZHA: {ieee:016x} отклонило {command}: {status}")
+        return {
+            "zcl_confirmed": status == Status.SUCCESS,
+            "command": command,
+            "diag": [
+                f"ZHA Color Identify: {ieee:016x}, cluster=0x0300, "
+                f"endpoint={getattr(getattr(cluster, 'endpoint', None), 'endpoint_id', None)}",
+                f"{command}: command=0x07, x=0xA000, y=0x5000, transition=0, status={status}",
+            ],
+        }
     cluster = identify_cluster(device)
     if cluster is None:
         raise ValueError(f"Устройство {ieee:016x} не объявило сервер Identify (0x0003).")

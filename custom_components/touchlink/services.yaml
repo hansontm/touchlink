@@ -3,7 +3,7 @@ scan:
   description: Scan channels 11–26. Temporarily interrupts ZHA traffic. Fires touchlink_scan_result.
 identify:
   name: Identify Touchlink device
-  description: Make a device blink/beep to confirm which one it is.
+  description: Make a device blink/beep, or change color for supported models, to confirm which one it is.
   fields:
     extended_address:
       name: Extended address

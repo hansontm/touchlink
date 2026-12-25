@@ -9,6 +9,7 @@ from zigpy.profiles import zha, zll
 from zigpy.types import EUI64
 from zigpy.zcl import foundation
 from zigpy.zcl.clusters.general import Identify
+from zigpy.zcl.clusters.lighting import Color
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "touchlink"))
 
@@ -68,6 +69,51 @@ class TestZhaDevices(unittest.IsolatedAsyncioTestCase):
         args = ep.request.await_args.kwargs
         self.assertEqual(args["cluster"], 0x0003)
         self.assertEqual(args["data"], bytes.fromhex("01 12 40 00 00"))
+
+    async def test_vivi_zlight_uses_color_instead_of_blink(self):
+        ep = Endpoint(MagicMock(), 11)
+        ep.profile_id = zha.PROFILE_ID
+        ep.device_type = zha.DeviceType.EXTENDED_COLOR_LIGHT
+        color = NS(endpoint=ep, move_to_color=AsyncMock(return_value=NS(status=foundation.Status.SUCCESS)))
+        ep.in_clusters[Color.cluster_id] = color
+        device = NS(
+            ieee=IEEE,
+            manufacturer="HaiPaiTech",
+            model="vivi ZLight",
+            endpoints={11: ep},
+        )
+        gateway = NS(application_controller=NS(devices={IEEE: device}))
+
+        result = await identify_joined(gateway, IEEE)
+
+        self.assertTrue(result["zcl_confirmed"])
+        self.assertEqual(result["command"], "Move to Color (red)")
+        color.move_to_color.assert_awaited_once_with(color_x=0xA000, color_y=0x5000, transition_time=0)
+        self.assertIn("command=0x07", result["diag"][1])
+
+    async def test_color_identify_requires_color_control_cluster(self):
+        device = NS(ieee=IEEE, manufacturer="HaiPaiTech", model="vivi ZLight", endpoints={11: NS(in_clusters={})})
+        gateway = NS(application_controller=NS(devices={IEEE: device}))
+
+        with self.assertRaisesRegex(ValueError, "Color Control"):
+            await identify_joined(gateway, IEEE)
+
+    async def test_vivi_zlight_can_identify_without_identify_cluster(self):
+        ep = Endpoint(MagicMock(), 11)
+        color = NS(endpoint=ep, move_to_color=AsyncMock(return_value=NS(status=foundation.Status.SUCCESS)))
+        device = NS(
+            ieee=IEEE,
+            manufacturer="HaiPaiTech",
+            model="vivi ZLight",
+            color_control_cluster=color,
+            endpoints={11: ep},
+        )
+        gateway = NS(application_controller=NS(devices={IEEE: device}))
+
+        result = await identify_joined(gateway, IEEE)
+
+        self.assertEqual(result["command"], "Move to Color (red)")
+        color.move_to_color.assert_awaited_once()
 
     async def test_zll_light_falls_back_only_on_unsupported_effect(self):
         cluster = NS(

@@ -171,6 +171,11 @@ function escapeText(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function usesColorIdentify(device) {
+  return String(device.manufacturer || "").trim().toLowerCase() === "haipaitech" &&
+    String(device.model || "").trim().toLowerCase() === "vivi zlight";
+}
+
 class TouchlinkPanel extends HTMLElement {
   constructor() {
     super();
@@ -335,14 +340,17 @@ class TouchlinkPanel extends HTMLElement {
 
     const zhaRows = (this._zhaDevices || [])
       .map(
-        (d) => `
+        (d) => {
+          const colorIdentify = d.can_color_identify === true;
+          return `
         <tr>
           <td><code>${d.extended_address}</code></td>
           <td class="name">${escapeText(d.name || d.manufacturer || "—")}${d.model && !d.name?.includes(d.model) ? ` ${escapeText(d.model)}` : ""}</td>
           <td><div class="actions">
-            ${d.can_identify ? `<button data-act="identify-zha" data-ext="${d.extended_address}" ${disabled}>${icon("bulb")}Мигнуть (ZHA)</button>` : '<span class="badge">Нет Identify</span>'}
+            ${d.can_identify ? `<button data-act="identify-zha" data-ext="${d.extended_address}" ${disabled}>${icon("bulb")}${colorIdentify ? "Сменить цвет (ZHA)" : "Мигнуть (ZHA)"}</button>` : '<span class="badge">Нет Identify</span>'}
           </div></td>
         </tr>`
+        }
       )
       .join("");
 
