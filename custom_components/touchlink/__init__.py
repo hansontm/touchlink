@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
-from .touchlink.const import COLOR_CONTROL_CLUSTER, MOVE_TO_COLOR, RED_X, RED_Y, TOUCHLINK_IDENTIFY_DURATION
+from .touchlink.const import COLOR_CONTROL_CLUSTER, MOVE_TO_COLOR, RED_X, RED_Y, TOUCHLINK_IDENTIFY_DURATION, ZHA_PROFILE_ID
 from .touchlink.mac import parse_target, valid_target, zigpy_int as _to_int
 from .touchlink.zha_devices import can_color_identify, devices_by_ieee, identify_cluster, identify_joined
 
@@ -177,14 +177,22 @@ async def async_do_color_identify(hass: HomeAssistant, extended_address: str, ch
     if ieee in devices_by_ieee(_resolve_gateway(hass)):
         raise HomeAssistantError(f"Устройство {ieee:016x} уже известно ZHA. Обновите результаты поиска.")
     async with _radio(hass) as transport:
-        delivery = await color_identify(transport, ieee, channel)
+        result = await color_identify(transport, ieee, channel)
         diag = _collect_diag(transport)
         diag.append(
-            f"Inter-PAN Move to Color (red): {ieee:016x}, ch={channel}, cluster=0x{COLOR_CONTROL_CLUSTER:04X}, "
+            f"Inter-PAN Move to Color (red): {ieee:016x}, ch={channel}, "
+            f"profile=0x{ZHA_PROFILE_ID:04X}, cluster=0x{COLOR_CONTROL_CLUSTER:04X}, "
             f"command=0x{MOVE_TO_COLOR:02X}, x=0x{RED_X:04X}, y=0x{RED_Y:04X}, transition=0"
         )
+        status = "no response" if result.zcl_status is None else f"status=0x{result.zcl_status:02X}"
+        diag.append(f"Color Control ZCL Default Response: {status}")
     _LOGGER.warning("Touchlink color identify %s ch %s | diag: %s", extended_address, channel, diag)
-    return {"ok": True, "delivery_confirmed": delivery is True, "diag": diag}
+    return {
+        "ok": result.zcl_status in (None, 0),
+        "delivery_confirmed": result.delivery is True,
+        "zcl_status": result.zcl_status,
+        "diag": diag,
+    }
 
 
 async def async_do_factory_reset(hass: HomeAssistant, extended_address: str, channel: int) -> dict:

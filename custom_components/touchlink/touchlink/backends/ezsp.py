@@ -25,8 +25,8 @@ import struct
 from typing import Any
 
 from ..const import ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
-from ..mac import build_broadcast, build_color_unicast, build_unicast, parse_interpan, zigpy_int
-from ..transport import ReceivedFrame, Transport
+from ..mac import build_broadcast, build_color_unicast, build_unicast, color_response_status, parse_interpan, zigpy_int
+from ..transport import ColorResult, ReceivedFrame, Transport
 
 LOGGER = logging.getLogger(__name__)
 
@@ -140,6 +140,7 @@ class EzspTransport(Transport):
         self._current_filter: int | None = None
         self._seen_callbacks: set[str] = set()
         self._pending: tuple[bytes, asyncio.Future[int | None]] | None = None
+        self._color_pending: tuple[int, int, asyncio.Future[int]] | None = None
         self._tx_timeout = 0.3
         self._tx_timeouts = 0
         self._tx_wait = True
@@ -276,10 +277,23 @@ class EzspTransport(Transport):
         LOGGER.debug("Touchlink: TX unicast to %016x (%d bytes): %s", dst_ext, len(frame), frame.hex())
         return await self._send_raw(frame)
 
-    async def send_color_unicast(self, dst_ext: int) -> bool | None:
-        frame = build_color_unicast(self._ieee, self._pan_id, dst_ext, self._next_seq())
-        LOGGER.debug("Inter-PAN: TX Move to Color to %016x: %s", dst_ext, frame.hex())
-        return await self._send_raw(frame)
+    async def send_color_unicast(self, dst_ext: int, *, tsn: int) -> ColorResult:
+        if self._color_pending is not None:
+            raise EzspError("Color request already pending")
+        frame = build_color_unicast(self._ieee, self._pan_id, dst_ext, self._next_seq(), tsn=tsn)
+        # The lamp may reply before the NCP reports TX completion.
+        reply = asyncio.get_running_loop().create_future()
+        self._color_pending = dst_ext, tsn, reply
+        try:
+            delivery = await self._send_raw(frame)
+            try:
+                status = await asyncio.wait_for(reply, timeout=0.5)
+            except TimeoutError:
+                status = None
+            return ColorResult(delivery, status)
+        finally:
+            self._color_pending = None
+            reply.cancel()
 
     # rawTransmitCompleteHandler status codes that unambiguously mean the
     # frame did not reach the target.
@@ -369,6 +383,13 @@ class EzspTransport(Transport):
             ):
                 self._diag(f"callback {frame_name} seen")
         try:
+            if self._color_pending and frame_name in ("macFilterMatchMessageHandler", "macPassthroughMessageHandler"):
+                device, tsn, reply = self._color_pending
+                status = color_response_status(bytes(args[-1]), device, self._ieee, tsn)
+                if status is not None:
+                    if not reply.done():
+                        reply.set_result(status)
+                    return
             if frame_name == "macFilterMatchMessageHandler":
                 self._on_mac_filter_match(args)
             elif frame_name == "incomingMessageHandler":

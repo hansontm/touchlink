@@ -21,7 +21,7 @@
       "touchlink/devices": { channel: 15, devices: [joined] },
       "touchlink/scan": { devices: [joined, other], diag: ["<diagnostic>"] },
       "touchlink/identify": { delivery_confirmed: true },
-      "touchlink/color_identify": { delivery_confirmed: true, diag: ["cluster=0x0300"] },
+      "touchlink/color_identify": { delivery_confirmed: true, zcl_status: null, diag: ["cluster=0x0300"] },
       "touchlink/identify_zha": { zcl_confirmed: true, command: "Trigger Effect (Blink)" },
     };
     const requests = [];
@@ -61,7 +61,16 @@
     const color = requests.at(-1);
     check(color.type === "touchlink/color_identify" && color.extended_address === other.extended_address && color.channel === 11, "color target");
     check(find(".diag").textContent.includes("0x0300") && find(".status").textContent.includes("красной"), "color diagnostics");
-    check(!find("tr.selected") && find("[data-act=reset]").disabled, "color clears previous reset permission");
+    check(find(".status").textContent.includes("ответа ZCL нет"), "TX is not a ZCL success");
+    check(find("tr.selected code").textContent === other.extended_address && !find("[data-act=reset]").disabled, "confirmed color TX unlocks target");
+    window.confirm = (text) => { prompt = text; return false; };
+    try { await click("[data-act=reset]"); } finally { window.confirm = originalConfirm; }
+    check(prompt.includes("красной") && prompt.includes(other.extended_address) && prompt.includes("канале 11"), "confirm visible color on target");
+    check(!requests.some((r) => r.type === "touchlink/factory_reset"), "color never resets automatically or on cancel");
+    replies["touchlink/color_identify"].zcl_status = 0x81;
+    await click("[data-act=color]");
+    check(find(".status.error").textContent.includes("0x81") && find("[data-act=reset]").disabled, "rejected color");
+    replies["touchlink/color_identify"].zcl_status = null;
     replies["touchlink/color_identify"].delivery_confirmed = false;
     await click("[data-act=color]");
     check(find(".status").textContent.includes("не подтверждена") && find("[data-act=reset]").disabled, "unconfirmed color");
@@ -70,6 +79,10 @@
     check(find(`[data-ext="${joined.extended_address}"]`), "reveal known devices");
     check(!find(`[data-act=color][data-ext="${joined.extended_address}"]`), "no inter-PAN color for known devices");
     check(!find("tr.selected") && !find("[data-act=reset]:enabled"), "filter clears selection");
+    replies["touchlink/color_identify"] = { delivery_confirmed: true, zcl_status: 0 };
+    await click("[data-act=color]");
+    check(find(".status").textContent.includes("ZCL SUCCESS"), "color ZCL confirmation");
+    check(find("[data-act=reset]:enabled").dataset.ext === other.extended_address && find("[data-act=reset]").disabled, "only color target unlocked");
     replies["touchlink/identify"].delivery_confirmed = false;
     await click("[data-act=identify]");
     check(!find("[data-act=reset]:enabled"), "no reset without TX confirmation");

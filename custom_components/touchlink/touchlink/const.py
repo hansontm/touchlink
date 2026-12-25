@@ -3,6 +3,7 @@
 from enum import IntEnum
 
 ZLL_PROFILE_ID = 0xC05E
+ZHA_PROFILE_ID = 0x0104
 ZLL_COMMISSIONING_CLUSTER = 0x1000
 COLOR_CONTROL_CLUSTER = 0x0300
 MOVE_TO_COLOR = 0x07  # Only on Color Control. On Commissioning this would be a reset!

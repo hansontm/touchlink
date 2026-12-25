@@ -12,7 +12,7 @@ Unicast to IEEE (EmberIeeeRawFrame):
   ieeeFrameControl u16 = 0xCC21, sequence u8, destPanId 0xFFFF,
   destAddress u64, sourcePanId = network panId, sourceAddress u64,
   nwkFrameControl 0x000B, appFrameControl 0x03,
-  clusterId 0x1000 (0x0300 for color), profileId 0xC05E, then ZCL bytes.
+  cluster/profile 0x1000/0xC05E (0x0300/0x0104 for color), then ZCL bytes.
 
 EUI64 integers use display order. Both zigpy serialization and the MAC
 header on the wire use least-significant byte first.
@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import struct
 
-from .const import COLOR_CONTROL_CLUSTER, ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
+from .const import COLOR_CONTROL_CLUSTER, MOVE_TO_COLOR, ZHA_PROFILE_ID, ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID
 from .frames import move_to_red
 
 EMBER_RAW_FC_BROADCAST = 0xC801
@@ -80,15 +80,17 @@ def build_broadcast(src_ieee: int, pan_id: int, zcl: bytes, seq: int = 0) -> byt
 
 
 def build_unicast(src_ieee: int, pan_id: int, dst_ieee: int, zcl: bytes, seq: int = 0) -> bytes:
-    return _build_unicast(src_ieee, pan_id, dst_ieee, ZLL_COMMISSIONING_CLUSTER, zcl, seq)
+    return _build_unicast(src_ieee, pan_id, dst_ieee, ZLL_COMMISSIONING_CLUSTER, ZLL_PROFILE_ID, zcl, seq)
 
 
-def build_color_unicast(src_ieee: int, pan_id: int, dst_ieee: int, seq: int = 0) -> bytes:
+def build_color_unicast(src_ieee: int, pan_id: int, dst_ieee: int, seq: int, *, tsn: int) -> bytes:
     # Keep command 0x07 inseparable from the Color Control cluster.
-    return _build_unicast(src_ieee, pan_id, dst_ieee, COLOR_CONTROL_CLUSTER, move_to_red(), seq)
+    return _build_unicast(src_ieee, pan_id, dst_ieee, COLOR_CONTROL_CLUSTER, ZHA_PROFILE_ID, move_to_red(tsn), seq)
 
 
-def _build_unicast(src_ieee: int, pan_id: int, dst_ieee: int, cluster_id: int, zcl: bytes, seq: int) -> bytes:
+def _build_unicast(
+    src_ieee: int, pan_id: int, dst_ieee: int, cluster_id: int, profile_id: int, zcl: bytes, seq: int
+) -> bytes:
     if not valid_target(dst_ieee) or dst_ieee == src_ieee:
         raise ValueError("Invalid destination for Touchlink unicast")
     return _UNICAST.pack(
@@ -101,7 +103,7 @@ def _build_unicast(src_ieee: int, pan_id: int, dst_ieee: int, cluster_id: int, z
         NWK_FC_INTERPAN,
         APP_FC_UNICAST,
         cluster_id,
-        ZLL_PROFILE_ID,
+        profile_id,
     ) + zcl
 
 
@@ -109,6 +111,22 @@ _MAC_ACK_REQUEST = 0x0020
 _DEST_MODE_SHORT = 0b10
 _DEST_MODE_LONG = 0b11
 _SOURCE_MODE_LONG = 0b11
+
+
+def color_response_status(data: bytes, device: int, coordinator: int, tsn: int) -> int | None:
+    """Match a unicast ZCL Default Response without admitting color frames into scan."""
+    if len(data) != _UNICAST.size + 5:
+        return None
+    fc, _, _, dst, _, src, nwk, aps, cluster, profile = _UNICAST.unpack_from(data)
+    if (fc | _MAC_ACK_REQUEST) != EMBER_IEEE_RAW_FC_UNICAST or (src, dst) != (device, coordinator):
+        return None
+    if (nwk, aps, cluster, profile) != (NWK_FC_INTERPAN, APP_FC_UNICAST, COLOR_CONTROL_CLUSTER, ZHA_PROFILE_ID):
+        return None
+    # Global server-to-client, with or without disable-default-response.
+    control, sequence, command, original, status = data[_UNICAST.size:]
+    if control not in (0x08, 0x18) or (sequence, command, original) != (tsn, 0x0B, MOVE_TO_COLOR):
+        return None
+    return status
 
 
 def parse_interpan(data: bytes) -> tuple[int, bytes] | None:

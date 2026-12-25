@@ -19,7 +19,7 @@ from touchlink.const import ZllCommand
 from touchlink.frames import ScanResponse, build_command
 from touchlink.mac import build_broadcast, build_unicast, parse_target, zigpy_int
 from touchlink.scenarios import color_identify, factory_reset
-from touchlink.transport import ReceivedFrame
+from touchlink.transport import ColorResult, ReceivedFrame
 
 
 class FakeAps:
@@ -134,13 +134,47 @@ class TestEzspTransport(unittest.IsolatedAsyncioTestCase):
             ).encode(),
         ).encode()
         t._queue.put_nowait(ReceivedFrame(11, -31, device, reply))
-        self.assertTrue(await color_identify(t, device, 11, transaction_id=7))
+        self.assertEqual(await color_identify(t, device, 11, transaction_id=7), ColorResult(True, None))
         scan, color = [frame for frame, _, _ in ezsp.sent_extended]
         self.assertEqual(scan[20:27], bytes.fromhex("00 10 5e c0 11 00 00"))
         self.assertEqual(color[:2], bytes.fromhex("21 cc"))
         self.assertEqual(color[5:13], device.to_bytes(8, "little"))
-        self.assertEqual(color[26:30], bytes.fromhex("00 03 5e c0"))
-        self.assertEqual(color[30:], bytes.fromhex("11 00 07 00 a0 00 50 00 00"))
+        self.assertEqual(color[26:30], bytes.fromhex("00 03 04 01"))
+        self.assertEqual(color[30:], bytes.fromhex("01 07 07 00 a0 00 50 00 00"))
+        self.assertEqual(ezsp.channels, [11, 15])
+
+    async def test_color_default_response_matches_only_current_request(self):
+        ezsp = FakeEzsp(version=19)
+        t = EzspTransport(ezsp, ieee=1, pan_id=0x1234, channel=11)
+        self.addCleanup(t.close)
+        header = build_unicast(2, 0x2222, 1, b"")[:26] + bytes.fromhex("00 03 04 01")
+        for status in (0, 0x81):
+            def complete(frame):
+                reply = header + bytes.fromhex("18 42 0b 07") + bytes([status])
+                # Wrong destination, source, cluster, profile, direction, TSN or command.
+                for index in (5, 15, 26, 28, 30, 31, 32, 33):
+                    wrong = bytearray(reply)
+                    wrong[index] ^= 1
+                    wrong[-1] = 0xFF
+                    ezsp.emit("macFilterMatchMessageHandler", (38, 0, FakePacketInfo(-31), wrong))
+                ezsp.emit("macFilterMatchMessageHandler", (38, 0, FakePacketInfo(-31), reply))
+                ezsp.emit("rawTransmitCompleteHandler", (frame, 0))
+
+            ezsp._tx_complete = complete
+            self.assertEqual(await t.send_color_unicast(2, tsn=0x42), ColorResult(True, status))
+            self.assertIsNone(t._color_pending)
+            self.assertTrue(t._queue.empty())
+
+    async def test_color_failure_clears_listener_and_restores_channel(self):
+        ezsp = FakeEzsp(version=19)
+        t = EzspTransport(ezsp, ieee=1, pan_id=1, channel=15, restore_delay=0)
+        self.addCleanup(t.close)
+        reply = bytes.fromhex("19 00 01 07 00 00 00") + bytes(25)
+        t._queue.put_nowait(ReceivedFrame(11, -31, 2, reply))
+        ezsp._tx_complete = lambda frame: ezsp.emit("rawTransmitCompleteHandler", (frame, 0x40 if frame[2] == 2 else 0))
+        with self.assertRaisesRegex(EzspError, "MAC_NO_ACK"):
+            await color_identify(t, 2, 11, transaction_id=7)
+        self.assertIsNone(t._color_pending)
         self.assertEqual(ezsp.channels, [11, 15])
 
     async def test_reset_through_bellows_v19_wire_callbacks(self):

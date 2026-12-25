@@ -30,7 +30,7 @@ from .frames import (
     build_command,
 )
 from .mac import valid_target
-from .transport import Transport
+from .transport import ColorResult, Transport
 
 
 @dataclass(frozen=True)
@@ -136,7 +136,7 @@ async def identify(
 
 async def color_identify(
     transport: Transport, src_ext: int, channel: int, *, transaction_id: int | None = None
-) -> bool | None:
+) -> ColorResult:
     """Send Color Control Move to Color after confirming the unknown target is present."""
     if not valid_target(src_ext) or channel not in SCAN_CHANNELS:
         raise ValueError("Invalid color identify target")
@@ -148,7 +148,7 @@ async def color_identify(
             raise RuntimeError(
                 f"{src_ext:016x} не ответило на повторное сканирование канала {channel}. Цвет не изменён."
             )
-        return await transport.send_color_unicast(src_ext)
+        return await transport.send_color_unicast(src_ext, tsn=transaction_id & 0xFF)
     finally:
         await transport.restore_channel()
 

@@ -17,6 +17,12 @@ class ReceivedFrame:
     data: bytes  # ZCL frame
 
 
+@dataclass(frozen=True)
+class ColorResult:
+    delivery: bool | None
+    zcl_status: int | None  # None: no matching Default Response; 0: SUCCESS
+
+
 class Transport(ABC):
     """Sends/receives ZLL inter-PAN ZCL frames, handles channel switching."""
 
@@ -34,7 +40,7 @@ class Transport(ABC):
         """Send unicast InterPAN; True if delivery confirmed (MAC ACK), None if unknown."""
 
     @abstractmethod
-    async def send_color_unicast(self, dst_ext: int) -> bool | None:
+    async def send_color_unicast(self, dst_ext: int, *, tsn: int) -> ColorResult:
         """Request red on Color Control, never on the commissioning cluster."""
 
     @abstractmethod
@@ -73,9 +79,9 @@ class FakeTransport(Transport):
                 await self._inbox.put(frame)
         return self.unicast_delivery
 
-    async def send_color_unicast(self, dst_ext: int) -> bool | None:
-        self.sent.append(("color", dst_ext, move_to_red()))
-        return self.unicast_delivery
+    async def send_color_unicast(self, dst_ext: int, *, tsn: int) -> ColorResult:
+        self.sent.append(("color", dst_ext, move_to_red(tsn)))
+        return ColorResult(self.unicast_delivery, None)
 
     async def receive_interpan(self) -> ReceivedFrame:
         return await self._inbox.get()

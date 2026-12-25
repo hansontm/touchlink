@@ -12,7 +12,7 @@ from touchlink.frames import (
     build_command,
 )
 from touchlink.scenarios import ResetRefused, ResetUnconfirmed, color_identify, factory_reset, identify, scan
-from touchlink.transport import FakeTransport, ReceivedFrame
+from touchlink.transport import ColorResult, FakeTransport, ReceivedFrame
 
 DEVICE_EXT = 0x00158D0001234567
 
@@ -97,7 +97,7 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
     async def test_color_only_after_fresh_response_and_no_retry(self):
         for delivery in (True, None):
             t = FakeTransport(responder=_responder, unicast_delivery=delivery)
-            self.assertIs(await color_identify(t, DEVICE_EXT, 11, transaction_id=7), delivery)
+            self.assertEqual(await color_identify(t, DEVICE_EXT, 11, transaction_id=7), ColorResult(delivery, None))
             self.assertEqual([kind for kind, _, _ in t.sent], ["broadcast", "color"])
             self.assertEqual(t.sent[1][1], DEVICE_EXT)
             self.assertEqual(t.restored, 1)

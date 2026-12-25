@@ -298,18 +298,30 @@ class TouchlinkPanel extends HTMLElement {
     const res = await this._call("touchlink/color_identify", dev);
     if (res) {
       this._diag = res.diag || null;
-      this._setStatus(
-        res.delivery_confirmed
-          ? `Координатор передал команду на ${dev.extended_address}. Проверьте, стала ли лампа красной. Она может игнорировать смену цвета вне своей сети.`
-          : `Передача команды смены цвета на ${dev.extended_address} не подтверждена.`
-      );
+      if (res.zcl_status != null && res.zcl_status !== 0) {
+        const code = res.zcl_status.toString(16).toUpperCase().padStart(2, "0");
+        this._setStatus(`Устройство ${dev.extended_address} отклонило смену цвета (ZCL 0x${code}). Сброс недоступен.`, true);
+        return;
+      }
+      if (res.delivery_confirmed !== true) {
+        this._setStatus(`Передача команды смены цвета на ${dev.extended_address} не подтверждена. Сброс недоступен.`, true);
+        return;
+      }
+      this._identified = { ...dev, method: "color" };
+      const report = res.zcl_status === 0
+        ? `Устройство ${dev.extended_address} ответило на смену цвета (ZCL SUCCESS).`
+        : `Координатор передал команду на ${dev.extended_address}, но ответа ZCL нет.`;
+      this._setStatus(`${report} Если лампа не стала красной, не отвязывайте её.`);
     }
   }
 
   async _reset(dev) {
     if (!this._canReset(dev)) return;
+    const question = this._identified.method === "color"
+      ? "Стала красной именно выбранная лампа"
+      : "Мигнуло именно выбранное устройство";
     const ok = window.confirm(
-      `Мигнуло именно выбранное устройство ${dev.extended_address} на канале ${dev.channel}?\n\n` +
+      `${question} ${dev.extended_address} на канале ${dev.channel}?\n\n` +
         `Подтвердите необратимый сброс только в этом случае. Устройство покинет сеть.`
     );
     if (!ok) return;
@@ -403,7 +415,7 @@ class TouchlinkPanel extends HTMLElement {
         <div class="heading"><h2>Как вернуть устройство в ZHA</h2></div>
         <ol class="steps">
           <li>${icon("scan")}<h3>1. Найдите устройство</h3><p>Подайте питание, поднесите устройство к координатору и нажмите «Сканировать».</p></li>
-          <li>${icon("bulb")}<h3>2. Проверьте адрес</h3><p>Нажмите «Мигнуть». Убедитесь, что отреагировало именно выбранное устройство.</p></li>
+          <li>${icon("bulb")}<h3>2. Проверьте адрес</h3><p>Нажмите «Мигнуть» или «Изменить цвет». Убедитесь, что отреагировало именно выбранное устройство.</p></li>
           <li>${icon("network")}<h3>3. Подключите заново</h3><p>После отвязки добавьте устройство в ZHA. Для factory-new сброс не нужен.</p></li>
         </ol>
       </section>` : "";
@@ -426,7 +438,7 @@ class TouchlinkPanel extends HTMLElement {
         ${this._status ? `<div role="status" class="status ${this._statusError ? "error" : this._busy ? "busy" : ""}">${icon(statusIcon)}<span>${escapeText(this._status)}</span></div>` : ""}
         ${start}
         ${results}
-        ${!zhaOpen || results ? `<div class="warning">${icon("warning")}<span><strong>Сброс необратим.</strong> Если устройство не мигнуло, не отвязывайте его. Работайте с устройствами по одному.</span></div>` : ""}
+        ${!zhaOpen || results ? `<div class="warning">${icon("warning")}<span><strong>Сброс необратим.</strong> Не отвязывайте устройство без видимой реакции на последнюю проверку. Работайте с устройствами по одному.</span></div>` : ""}
         ${zhaBlock}
         ${this._diag?.length ? `<details ${diagOpen ? "open" : ""}><summary>Диагностика</summary><pre class="diag">${this._diag.map(escapeText).join("\n")}</pre></details>` : ""}
       </main>

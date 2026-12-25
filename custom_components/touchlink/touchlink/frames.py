@@ -164,7 +164,8 @@ def build_command(tsn: int, command: ZllCommand, payload: bytes) -> ZclFrame:
     return ZclFrame(frame_control=ZCL_FC_TOUCHLINK, tsn=tsn & 0xFF, command=int(command), payload=payload)
 
 
-def move_to_red() -> bytes:
+def move_to_red(tsn: int) -> bytes:
     """Color Control uses X, Y and transition time, not a Touchlink transaction ID."""
     payload = struct.pack("<HHH", RED_X, RED_Y, 0)
-    return ZclFrame(frame_control=0x11, tsn=0, command=MOVE_TO_COLOR, payload=payload).encode()
+    # Cluster-specific, client to server, allow a ZCL Default Response.
+    return ZclFrame(frame_control=0x01, tsn=tsn, command=MOVE_TO_COLOR, payload=payload).encode()
