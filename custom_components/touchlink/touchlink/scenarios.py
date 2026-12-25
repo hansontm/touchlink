@@ -3,7 +3,7 @@
 Flow follows zigbee-herdsman's controller/touchlink.ts:
   scan: per channel send Scan Request broadcast (fresh transaction id),
         collect Scan Responses within timeout;
-  identify: scan, then Identify Request (duration 0xFFFF) unicast to device;
+  identify: on the target's scan response, unicast a timed Identify Request;
   factory_reset: scan, identify, wait 2 s, Reset to Factory New unicast.
 After a factory reset the device leaves its network and becomes factory-new,
 so ZHA can pair it with normal commissioning.
@@ -16,6 +16,7 @@ import secrets
 from dataclasses import dataclass
 
 from .const import (
+    IDENTIFY_SECONDS,
     SCAN_CHANNELS,
     SCAN_REQUEST_TOUCHLINK_INFO,
     SCAN_REQUEST_ZIGBEE_INFO,
@@ -46,7 +47,7 @@ def new_transaction_id() -> int:
 
 
 async def _scan_on_channel(
-    transport: Transport, channel: int, transaction_id: int, timeout: float
+    transport: Transport, channel: int, transaction_id: int, timeout: float, *, target: int | None = None
 ) -> list[DiscoveredDevice]:
     tsn = 0  # herdsman sends TSN 0 for touchlink frames
     if channel not in SCAN_CHANNELS:
@@ -81,9 +82,11 @@ async def _scan_on_channel(
         if response.transaction_id != transaction_id:
             continue
         ext = received.src_ext
-        if ext is None or not valid_target(ext) or ext in found:
+        if ext is None or not valid_target(ext) or ext in found or (target is not None and ext != target):
             continue
         found[ext] = DiscoveredDevice(channel=channel, rssi=received.rssi, src_ext=ext, response=response)
+        if target is not None:
+            break  # Don't wait out the discovery window before sending Identify.
     return list(found.values())
 
 
@@ -120,8 +123,12 @@ async def identify(
     if transaction_id is None:
         transaction_id = new_transaction_id()
     try:
-        await _scan_on_channel(transport, channel, transaction_id, timeout=0.5)
-        payload = IdentifyRequest(transaction_id, 0xFFFF).encode()
+        found = await _scan_on_channel(transport, channel, transaction_id, timeout=0.5, target=src_ext)
+        if not found:
+            raise RuntimeError(
+                f"{src_ext:016x} не ответило на повторное сканирование канала {channel}. Identify не отправлен."
+            )
+        payload = IdentifyRequest(transaction_id, IDENTIFY_SECONDS).encode()
         zcl = build_command(0, ZllCommand.IDENTIFY_REQUEST, payload).encode()
         return await transport.send_interpan_unicast(src_ext, zcl)
     finally:

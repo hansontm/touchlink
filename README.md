@@ -34,3 +34,6 @@ Touchlink (ZLL).
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
 ```
+
+Для проверки панели откройте `tests/panel.html` в браузере. Страница
+подставляет ответы Home Assistant без доступа к радио и выводит `PASS` либо `FAIL`.

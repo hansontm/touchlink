@@ -20,7 +20,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
+from .touchlink.const import IDENTIFY_SECONDS
 from .touchlink.mac import parse_target, valid_target, zigpy_int as _to_int
+from .touchlink.zha_devices import devices_by_ieee, identify_cluster, identify_joined
 
 DOMAIN = "touchlink"
 PANEL_URL = "touchlink"
@@ -98,12 +100,18 @@ def _make_transport(hass: HomeAssistant):
 
 
 @asynccontextmanager
-async def _radio(hass: HomeAssistant):
+async def _radio_lock(hass: HomeAssistant):
     """Never queue a destructive request behind another Touchlink operation."""
     lock = hass.data.setdefault(DOMAIN, {}).setdefault("radio_lock", asyncio.Lock())
     if lock.locked():
         raise HomeAssistantError("Another Touchlink operation is already in progress")
     async with lock:
+        yield
+
+
+@asynccontextmanager
+async def _radio(hass: HomeAssistant):
+    async with _radio_lock(hass):
         transport = _make_transport(hass)
         try:
             yield transport
@@ -120,9 +128,11 @@ async def async_do_scan(hass: HomeAssistant) -> dict:
     async with _radio(hass) as transport:
         devices = await scan(transport, timeout=0.5)
         diag = _collect_diag(transport)
+    known = devices_by_ieee(_resolve_gateway(hass))
     results = [
         {
             "extended_address": f"{d.src_ext:016x}",
+            "in_zha": d.src_ext in known,
             "channel": d.channel,
             "rssi": d.rssi,
             "factory_new": d.response.factory_new,
@@ -142,7 +152,7 @@ def _collect_diag(transport) -> list[str]:
     diag = list(getattr(transport, "diag", []))
     diag.append(f"frames accepted by NCP: {getattr(transport, '_send_ok', 0)}")
     if getattr(transport, "_tx_ok", 0) or getattr(transport, "_tx_failed", 0):
-        diag.append(f"tx confirmed: {transport._tx_ok}, tx failed: {transport._tx_failed}")
+        diag.append(f"NCP tx OK: {transport._tx_ok}, tx failed: {transport._tx_failed}")
     return diag
 
 
@@ -152,6 +162,7 @@ async def async_do_identify(hass: HomeAssistant, extended_address: str, channel:
     async with _radio(hass) as transport:
         delivery = await identify(transport, _parse_ext(extended_address), int(channel))
         diag = _collect_diag(transport)
+        diag.append(f"Touchlink Identify: {extended_address}, ch={channel}, duration={IDENTIFY_SECONDS}s")
     _LOGGER.warning("Touchlink identify %s ch %s | diag: %s", extended_address, channel, diag)
     return {"ok": True, "delivery_confirmed": delivery is True, "diag": diag}
 
@@ -184,19 +195,11 @@ async def async_list_zha_devices(hass: HomeAssistant) -> dict:
         channel = _to_int(getattr(network, "channel", None))
 
     devices = []
-    registry = getattr(gateway, "device_registry", None)
-    raw_devices = getattr(registry, "devices", None) or {}
-    for dev in raw_devices.values():
-        ieee = getattr(dev, "ieee", None)
-        if ieee is None:
-            continue
-        try:
-            ext = _to_int(ieee)
-        except (ValueError, TypeError):
-            continue
+    for ext, dev in devices_by_ieee(gateway).items():
         devices.append(
             {
                 "extended_address": f"{ext:016x}",
+                "can_identify": identify_cluster(dev) is not None,
                 "name": getattr(dev, "name", None) or "",
                 "model": getattr(dev, "model", None) or "",
                 "manufacturer": getattr(dev, "manufacturer", None) or "",
@@ -205,6 +208,11 @@ async def async_list_zha_devices(hass: HomeAssistant) -> dict:
         )
     devices.sort(key=lambda d: (d["model"], d["name"], d["extended_address"]))
     return {"devices": devices, "channel": channel}
+
+
+async def async_identify_zha(hass: HomeAssistant, extended_address: str) -> dict:
+    async with _radio_lock(hass):
+        return await identify_joined(_resolve_gateway(hass), _parse_ext(extended_address))
 
 
 async def _scan_service(hass: HomeAssistant, call: ServiceCall) -> None:

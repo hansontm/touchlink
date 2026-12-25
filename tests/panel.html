@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Touchlink panel smoke test</title>
+<script src="../custom_components/touchlink/frontend/touchlink-panel.js"></script>
+<touchlink-panel></touchlink-panel>
+<pre id="result">RUNNING</pre>
+<script>
+  async function test() {
+    const panel = document.querySelector("touchlink-panel");
+    const joined = { extended_address: "a4c13850a5f00e48", channel: 15, in_zha: true, can_identify: true, name: "<Lamp>" };
+    const other = { extended_address: "00124b000a9dc56c", channel: 11, in_zha: false, factory_new: false };
+    const replies = {
+      "touchlink/devices": { channel: 15, devices: [joined] },
+      "touchlink/scan": { devices: [joined, other] },
+      "touchlink/identify": { delivery_confirmed: true },
+      "touchlink/identify_zha": { zcl_confirmed: true },
+    };
+    const requests = [];
+    panel.hass = { async callWS(msg) { requests.push(msg); return replies[msg.type]; } };
+    const find = (selector) => panel.shadowRoot.querySelector(selector);
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const click = async (selector) => {
+      find(selector).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await click("#zha");
+    check(find("tbody").textContent.includes("<Lamp>"), "ZHA list before scan");
+    await click("#scan");
+    check(!find(`[data-ext="${joined.extended_address}"]`), "filter known devices");
+    check(find("[data-act=identify]").dataset.ext === other.extended_address, "keep other networks");
+    await click("[data-act=identify]");
+    check(requests.at(-1).channel === 11 && !find("[data-act=reset]").disabled, "Touchlink Identify");
+    await click("#known");
+    check(find(`[data-ext="${joined.extended_address}"]`), "reveal known devices");
+    await click("#zha");
+    check(find("[data-act=identify-zha]"), "ZHA list after nonempty scan");
+    await click("[data-act=identify-zha]");
+    const last = requests.at(-1);
+    check(last.type === "touchlink/identify_zha" && last.extended_address === joined.extended_address, "ZHA Identify");
+    check(!find("[data-act=reset]:enabled"), "ZHA Identify must not enable reset");
+    await click("#zha");
+    check(!find("[data-act=identify-zha]"), "hide ZHA list");
+    replies["touchlink/scan"].devices = [joined];
+    await click("#scan");
+    check(find(".empty").textContent.includes("известны ZHA"), "all responses filtered");
+    replies["touchlink/devices"].devices = [];
+    await click("#zha");
+    check(find(".status").textContent.includes("ZHA: 0"), "empty inventory");
+  }
+  test().then(() => document.querySelector("#result").textContent = "PASS")
+    .catch((err) => document.querySelector("#result").textContent = `FAIL: ${err}`);
+</script>

@@ -102,7 +102,27 @@ class TestIdentifyAndReset(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kinds[0][0], "broadcast")
         self.assertEqual(kinds[-1], ("unicast", DEVICE_EXT, ZllCommand.IDENTIFY_REQUEST))
         frame = ZclFrame.decode(t.sent[-1][2])
-        self.assertEqual(IdentifyRequest.decode(frame.payload), IdentifyRequest(7, 0xFFFF))
+        self.assertEqual(IdentifyRequest.decode(frame.payload), IdentifyRequest(7, 5))
+        self.assertEqual(t.restored, 1)
+
+    async def test_identify_requires_fresh_response_from_target_on_channel(self):
+        t = FakeTransport(unicast_delivery=True)
+        for channel, addr, tx in [(11, DEVICE_EXT + 1, 7), (15, DEVICE_EXT, 7), (11, DEVICE_EXT, 6)]:
+            reply = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(tx)).encode()
+            t.inject(ReceivedFrame(channel, -50, addr, reply))
+        with self.assertRaisesRegex(RuntimeError, "Identify не отправлен"):
+            await identify(t, DEVICE_EXT, 11, transaction_id=7)
+        self.assertEqual([kind for kind, _, _ in t.sent], ["broadcast"])
+        self.assertEqual(t.restored, 1)
+
+    async def test_identify_stops_listening_after_selected_response(self):
+        t = FakeTransport(unicast_delivery=True)
+        reply = build_command(0, ZllCommand.SCAN_RESPONSE, _scan_response_payload(7)).encode()
+        for addr in (DEVICE_EXT + 1, DEVICE_EXT, DEVICE_EXT + 2):
+            t.inject(ReceivedFrame(11, -50, addr, reply))
+        await identify(t, DEVICE_EXT, 11, transaction_id=7)
+        self.assertEqual(t.sent[-1][1], DEVICE_EXT)
+        self.assertEqual(t._inbox.qsize(), 1)
 
     async def test_factory_reset_flow(self):
         t = FakeTransport(responder=_responder, unicast_delivery=True)
