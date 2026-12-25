@@ -1,33 +1,171 @@
 /* Touchlink (ZLL) sidebar panel for Home Assistant. No build step, vanilla web component. */
 
 const STYLE = `
-  :host { display: block; padding: 16px; max-width: 1100px; margin: 0 auto; }
-  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
-  .lead { color: var(--secondary-text-color); margin: 0 0 16px; max-width: 70ch; }
-  .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
-  button {
-    font: inherit; border-radius: 6px; border: 1px solid var(--divider-color);
-    background: var(--card-background-color); color: var(--primary-text-color);
-    padding: 8px 14px; cursor: pointer;
+  :host {
+    --surface: var(--card-background-color, #fff);
+    --ink: var(--primary-text-color, #142d46);
+    --muted: var(--secondary-text-color, #52687d);
+    --line: var(--divider-color, #dce5ec);
+    --teal: color-mix(in srgb, #00b89e 56%, var(--ink));
+    --blue: color-mix(in srgb, #308bff 60%, var(--ink));
+    --red: color-mix(in srgb, #ff5146 64%, var(--ink));
+    --gold: color-mix(in srgb, #ffa815 52%, var(--ink));
+    display: block; height: 100%; overflow: auto; color: var(--ink);
+    background: var(--primary-background-color, #f3f6fa);
+    font: 15px/1.5 var(--ha-font-family-body, 'Segoe UI', system-ui, sans-serif);
+    container-type: inline-size;
   }
-  button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
-  button.danger { color: var(--error-color); border-color: var(--error-color); }
-  button:disabled { opacity: 0.5; cursor: default; }
-  .status { color: var(--secondary-text-color); font-size: 0.9rem; }
-  .status.error { color: var(--error-color); }
-  table { width: 100%; border-collapse: collapse; background: var(--card-background-color); border-radius: 8px; overflow: hidden; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--divider-color); font-size: 0.92rem; }
-  th { color: var(--secondary-text-color); font-weight: 500; }
-  code { font-family: ui-monospace, Consolas, monospace; }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .badge { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--divider-color); white-space: nowrap; }
-  .badge.new { border-color: var(--success-color, #2e7d32); color: var(--success-color, #2e7d32); }
-  .empty { color: var(--secondary-text-color); padding: 24px 0; }
-  .warn { font-size: 0.88rem; color: var(--secondary-text-color); margin-top: 16px; max-width: 75ch; }
-  .sub { font-size: 1.05rem; font-weight: 600; margin: 20px 0 4px; }
-  .diag { font-size: 0.8rem; color: var(--secondary-text-color); background: var(--card-background-color); border: 1px solid var(--divider-color); border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
-  @media (max-width: 640px) { table { display: block; overflow-x: auto; } }
+  * { box-sizing: border-box; }
+  main { max-width: 1136px; margin: auto; padding: 28px; display: grid; gap: 18px; grid-template-columns: 100%; }
+  h1, h2, h3, p, ol { margin: 0; }
+  h1, h2, .bar, .actions, .heading, label, .status, .warning, .signal { display: flex; align-items: center; gap: 10px; }
+  header {
+    position: relative; isolation: isolate; overflow: hidden; color: #f5fbff;
+    background: radial-gradient(ellipse at 80% 50%, #124867 0%, transparent 58%), linear-gradient(115deg,#102e50,#081b34 76%);
+    border-radius: 22px; padding: 30px 36px;
+  }
+  h1 { font-size: 34px; line-height: 1.2; letter-spacing: -.7px; gap: 14px; }
+  h1 small { font-size: 12px; letter-spacing: 1.5px; padding: 5px 9px; border-radius: 7px; color: #7bf7df; background: #45f3d21a; }
+  header p { max-width: 46ch; margin: 10px 0 22px; color: #c7def1; font-size: 16px; }
+  .art { position: absolute; z-index: -1; width: 46%; right: 0; top: 50%; transform: translateY(-50%); }
+  .bar, .heading, .actions { flex-wrap: wrap; }
+  .icon { flex: none; width: 20px; height: 20px; }
+  button {
+    display: inline-flex; justify-content: center; align-items: center; gap: 8px;
+    font: inherit; font-weight: 600; font-size: 14px; border-radius: 10px;
+    min-height: 38px; padding: 7px 13px; cursor: pointer; color: var(--blue);
+    border: 1px solid transparent; background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+    transition: box-shadow .15s, background .15s;
+  }
+  header button { min-height: 46px; padding: 10px 18px; font-size: 15px; background: #ffffff09; border-color: #ffffff55; color: white; }
+  #scan { background: #54ebcf; color: #062f3d; border-color: transparent; }
+  #zha[aria-expanded=true] { background: #ffffff24; border-color: #89cfed; }
+  .danger { color: var(--red); border-color: currentColor; background: transparent; }
+  button:disabled { opacity: .65; cursor: default; }
+  .danger:disabled { color: var(--muted); border-color: var(--line); }
+  button:hover:enabled { box-shadow: inset 0 0 0 1px currentColor; }
+  :focus-visible { outline: 3px solid #369cff; outline-offset: 2px; }
+  section, details { border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: 0 4px 14px #071b3506; }
+  .heading { justify-content: space-between; padding: 19px 24px; }
+  h2 { font-size: 19px; line-height: 1.4; }
+  h2 .icon, .status .icon { color: var(--blue); width: 23px; height: 23px; }
+  h2 span { color: var(--muted); font-size: 14px; font-weight: 500; }
+  .steps { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; padding: 4px 24px 26px; }
+  .steps li { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 4px 14px; }
+  .steps .icon { grid-row: span 2; width: 44px; height: 44px; padding: 10px; border-radius: 14px; color: var(--blue); background: color-mix(in srgb, currentColor 12%, transparent); }
+  .steps li:nth-child(2) .icon { color: var(--gold); }
+  .steps li:nth-child(3) .icon { color: var(--teal); }
+  h3 { font-size: 16px; }
+  label, .steps p, .note, .empty, .warning, summary, .status { font-size: 14px; color: var(--muted); }
+  .note { padding: 0 24px 18px; }
+  .empty { padding: 20px 24px 30px; text-align: center; }
+  .warning, .status { padding: 14px 20px; border-radius: 12px; color: var(--ink); overflow-wrap: anywhere; }
+  .warning { background: color-mix(in srgb, #ffba36 12%, var(--surface)); }
+  .warning .icon { color: var(--gold); }
+  .status { background: color-mix(in srgb, var(--blue) 9%, var(--surface)); }
+  .status.error { background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
+  .error .icon { color: var(--red); }
+  @media (prefers-reduced-motion: no-preference) { .busy .icon { animation: spin 1.2s linear infinite; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  label, input, summary { cursor: pointer; }
+  input { margin: 0; width: 18px; height: 18px; accent-color: var(--blue); }
+  table { width: 100%; border-spacing: 0; text-align: left; font-size: 14px; }
+  th, td { padding: 14px 12px; border-top: 1px solid var(--line); }
+  :is(th,td):first-child { padding-left: 24px; }
+  :is(th,td):last-child { padding-right: 24px; text-align: right; }
+  th { font-weight: 500; color: var(--muted); background: color-mix(in srgb, var(--ink) 3%, transparent); font-size: 13px; padding-block: 10px; }
+  tbody tr:last-child td:first-child { border-bottom-left-radius: 18px; }
+  tbody tr:last-child td:last-child { border-bottom-right-radius: 18px; }
+  tr.selected { background: color-mix(in srgb, var(--gold) 10%, transparent); }
+  td.name { overflow-wrap: anywhere; }
+  code { font: 600 14px ui-monospace, Consolas, monospace; }
+  .signal { gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .signal svg { color: var(--teal); }
+  .actions { justify-content: end; gap: 8px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 10px; border-radius: 20px; background: color-mix(in srgb, currentColor 10%, transparent); white-space: nowrap; }
+  .badge.new { color: var(--teal); }
+  .badge.known { color: var(--blue); }
+  summary { padding: 14px 22px; font-weight: 600; }
+  pre { margin: 0 12px 12px; border-radius: 10px; padding: 16px; background: #0b1e32; color: #d3e8fa; font: 13px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @container (max-width: 930px) {
+    main { padding: 18px; gap: 14px; }
+    .steps { grid-template-columns: 1fr; gap: 18px; }
+    header { padding: 26px; }
+    header p { max-width: 60%; }
+    .art { width: 40%; }
+    td, th { padding-inline: 6px; }
+    .actions button { padding-inline: 10px; }
+  }
+  @container (max-width: 800px) {
+    main { padding: 12px; gap: 12px; }
+    .heading, .warning, .status { padding: 16px; }
+    .steps, .note { padding-inline: 16px; }
+    h2 { font-size: 17px; }
+    table, tbody { display: block; }
+    thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+    tbody tr { display: flex; gap: 10px 18px; flex-wrap: wrap; align-items: center; padding: 16px; border-top: 1px solid var(--line); }
+    tbody tr:last-child { border-radius: 0 0 18px 18px; }
+    tbody tr td, tbody tr td:first-child, tbody tr td:last-child { padding: 0; border: 0; }
+    td:first-child, td:last-child { width: 100%; }
+    .channel::before { content: 'Канал '; color: var(--muted); }
+    .actions button { flex: 1 1 auto; min-height: 44px; }
+  }
+  @container (max-width: 620px) {
+    header { padding: 20px; border-radius: 17px; }
+    h1 { font-size: 27px; gap: 10px; }
+    header p { max-width: 100%; font-size: 14px; margin: 16px 0; }
+    .art { width: 158px; right: -30px; top: 35px; }
+    .bar button { padding: 9px 7px; font-size: 14px; flex: 1 1 auto; gap: 6px; }
+    .warning { align-items: start; }
+  }
+  @container (max-width: 385px) { .art { display: none; } .bar button { width: 100%; } }
 `;
+
+const ICONS = {
+  scan: '<circle cx="12" cy="12" r="9"/><path d="M12 12l6.4-6.4M12 7a5 5 0 1 0 5 5"/>',
+  network: '<circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 8v4M5 15v-3h14v3"/>',
+  bulb: '<path d="M9 17c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8zM10 21h4M12 17v-5l-2-2m2 2 2-2"/>',
+  unlink: '<path d="M8 10l-3 3a4.25 4.25 0 0 0 6 6l3-3m-4-8 3-3a4.25 4.25 0 0 1 6 6l-3 3M3 4l3 3M18 17l3 3"/>',
+  warning: '<path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 10v4m0 3v.1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.1"/>',
+  busy: '<path d="M21 12a9 9 0 1 1-9-9"/>',
+};
+
+function icon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
+const ILLUSTRATION = `
+  <svg class="art" viewBox="0 0 480 244" aria-hidden="true">
+    <defs>
+      <radialGradient id="light"><stop stop-color="#ffc65b" stop-opacity=".48"/><stop offset="1" stop-color="#ffbd4e" stop-opacity="0"/></radialGradient>
+      <linearGradient id="glass" x2=".5" y2="1"><stop stop-color="#fff6a8"/><stop offset="1" stop-color="#ffad36"/></linearGradient>
+      <linearGradient id="orbit"><stop stop-color="#38aaff"/><stop offset="1" stop-color="#42f3d0"/></linearGradient>
+    </defs>
+    <g transform="translate(274 122)" fill="none">
+      <g stroke="#72dbff" opacity=".18">
+        <circle r="108"/><circle r="146"/><circle r="186" stroke-dasharray="2 7"/>
+        <ellipse rx="236" ry="53" transform="rotate(-19)"/>
+      </g>
+      <circle r="96" fill="url(#light)"/>
+      <circle cx="-108" r="5" fill="#4de8cc"/><circle cx="-108" r="11" stroke="#4de8cc" opacity=".5"/>
+      <circle cx="120" cy="-83" r="4" fill="#7bc9ff"/><circle cx="144" cy="24" r="5" fill="#ffe391"/>
+      <circle cx="-165" cy="86" r="3" fill="#7bc9ff"/>
+      <path d="M-44 57A72 72 0 1 1 48 54" stroke="url(#orbit)" stroke-width="13" stroke-linecap="round"/>
+      <path d="M34 66l6-38 32 32z" fill="#42f3d0"/>
+      <path d="M-18 25C-18 15-37 10-37-14a37 37 0 1 1 74 0C37 10 18 15 18 25Z" fill="url(#glass)"/>
+      <path d="M-14-12L0 2l14-14M0 2v23" stroke="#112f51" stroke-width="8" stroke-linecap="round"/>
+      <path d="M-14 38h28M-7 54H7" stroke="#effaff" stroke-width="10" stroke-linecap="round"/>
+    </g>
+  </svg>`;
+
+function signal(rssi) {
+  if (!Number.isFinite(rssi) || rssi === 0) return "—";
+  const bars = [-100, -80, -65, -50].map((threshold, i) =>
+    `<rect x="${1 + i * 5}" y="${14 - i * 4}" width="3.5" height="${4 + i * 4}" rx="1" opacity="${rssi >= threshold ? 1 : 0.2}"/>`
+  );
+  return `<span class="signal"><svg width="20" height="20" fill="currentColor" aria-hidden="true">${bars.join("")}</svg>${rssi} дБм</span>`;
+}
 
 function escapeText(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -89,7 +227,7 @@ class TouchlinkPanel extends HTMLElement {
     if (res) {
       this._devices = res.devices || [];
       this._diag = res.diag || null;
-      this._setStatus(`Ответов Touchlink: ${this._devices.length}`);
+      this._setStatus("");
     }
   }
 
@@ -101,6 +239,7 @@ class TouchlinkPanel extends HTMLElement {
       return;
     }
     this._setStatus("Загружаю устройства ZHA…");
+    this._diag = null;
     const res = await this._call("touchlink/devices");
     if (res) {
       this._zhaDevices = res.devices || [];
@@ -161,7 +300,7 @@ class TouchlinkPanel extends HTMLElement {
     });
     if (res) {
       this._diag = res.diag || null;
-      this._setStatus(`Команда reset отправлена на ${dev.extended_address}. Проверьте scan и привяжите устройство в ZHA.`);
+      this._setStatus(`Команда сброса отправлена на ${dev.extended_address}. Повторите поиск и проверьте статус factory-new перед подключением к ZHA.`);
     }
   }
 
@@ -172,21 +311,23 @@ class TouchlinkPanel extends HTMLElement {
 
   _render() {
     this._rendered = true;
+    const disabled = this._busy ? "disabled" : "";
+    const zhaOpen = this._zhaDevices !== null;
     const knownCount = (this._devices || []).filter((d) => d.in_zha).length;
-    const rows = (this._devices || [])
-      .filter((d) => this._showKnown || !d.in_zha)
+    const visible = (this._devices || []).filter((d) => this._showKnown || !d.in_zha);
+    const rows = visible
       .map(
         (d) => `
-        <tr>
+        <tr class="${this._canReset(d) ? "selected" : ""}">
           <td><code>${d.extended_address}</code></td>
-          <td>${d.channel}</td>
-          <td>${d.rssi} dBm</td>
-          <td>${d.factory_new ? '<span class="badge new">factory-new</span>' : '<span class="badge">в сети</span>'}
-              ${d.in_zha ? '<span class="badge">известно ZHA</span>' : ""}</td>
-          <td class="actions">
-            <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._busy ? "disabled" : ""}>Мигнуть${d.in_zha ? " (Touchlink)" : ""}</button>
-            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._canReset(d) ? "" : "disabled"}>Отвязать…</button>
-          </td>
+          <td class="channel">${d.channel}</td>
+          <td>${signal(d.rssi)}</td>
+          <td>${d.factory_new ? '<span class="badge new">factory-new</span>' : '<span class="badge">В сети</span>'}
+              ${d.in_zha ? '<span class="badge known">Известно ZHA</span>' : ""}</td>
+          <td><div class="actions">
+            <button data-act="identify" data-ext="${d.extended_address}" data-ch="${d.channel}" ${disabled}>${icon("bulb")}Мигнуть${d.in_zha ? " (Touchlink)" : ""}</button>
+            <button class="danger" data-act="reset" data-ext="${d.extended_address}" data-ch="${d.channel}" ${this._canReset(d) ? "" : "disabled"}>${icon("unlink")}Отвязать…</button>
+          </div></td>
         </tr>`
       )
       .join("");
@@ -196,58 +337,73 @@ class TouchlinkPanel extends HTMLElement {
         (d) => `
         <tr>
           <td><code>${d.extended_address}</code></td>
-          <td>${escapeText(d.name || d.manufacturer || "—")}${d.model && !d.name?.includes(d.model) ? ` <span class="badge">${escapeText(d.model)}</span>` : ""}</td>
-          <td>${d.channel}</td>
-          <td class="actions">
-            ${d.can_identify ? `<button data-act="identify-zha" data-ext="${d.extended_address}" ${this._busy ? "disabled" : ""}>Мигнуть (ZHA)</button>` : '<span class="badge">Нет Identify</span>'}
-          </td>
+          <td class="name">${escapeText(d.name || d.manufacturer || "—")}${d.model && !d.name?.includes(d.model) ? ` ${escapeText(d.model)}` : ""}</td>
+          <td><div class="actions">
+            ${d.can_identify ? `<button data-act="identify-zha" data-ext="${d.extended_address}" ${disabled}>${icon("bulb")}Мигнуть (ZHA)</button>` : '<span class="badge">Нет Identify</span>'}
+          </div></td>
         </tr>`
       )
       .join("");
 
-    const zhaBlock =
-      this._zhaDevices?.length
-        ? `<h2 class="sub">Устройства в сети ZHA (канал ${this._zhaChannel})</h2>
-           <p class="warn">Обычный Identify через ZHA без смены канала. Эта проверка не разрешает сброс.</p>
-           <table>
-             <thead><tr><th>Адрес</th><th>Устройство</th><th>Канал</th><th></th></tr></thead>
-             <tbody>${zhaRows}</tbody>
-           </table>`
-        : this._zhaDevices !== null
-        ? `<p class="empty">ZHA не вернула устройств с доступным IEEE.</p>`
-        : "";
+    const zhaBlock = zhaOpen ? `
+      <section>
+        <div class="heading"><h2>${icon("network")}Устройства ZHA</h2>
+          ${this._zhaChannel ? `<span class="badge known">Канал ${this._zhaChannel}</span>` : ""}</div>
+        ${zhaRows ? `
+          <p class="note">Проверка через сеть ZHA без смены канала. Отвязка здесь недоступна.</p>
+          <table aria-label="Устройства ZHA">
+            <thead><tr><th>Адрес IEEE</th><th>Устройство</th><th>Проверка</th></tr></thead>
+            <tbody>${zhaRows}</tbody>
+          </table>` : '<p class="empty">В ZHA нет устройств с доступным адресом IEEE.</p>'}
+      </section>` : "";
 
-    const diagBlock =
-      this._diag && this._diag.length
-        ? `<pre class="diag">${this._diag.map(escapeText).join("\n")}</pre>`
-        : "";
+    const results = this._devices !== null ? `
+      <section>
+        <div class="heading">
+          <h2>${icon("scan")}Результаты поиска <span>${visible.length} из ${this._devices.length}</span></h2>
+          ${knownCount ? `<label><input type="checkbox" id="known" ${this._showKnown ? "checked" : ""} ${disabled}>Показать известные ZHA (${knownCount})</label>` : ""}
+        </div>
+        ${rows ? `
+          <table aria-label="Результаты поиска Touchlink">
+            <thead><tr><th>Адрес IEEE</th><th>Канал</th><th>Сигнал</th><th>Состояние</th><th>Действия</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>` : `<p class="empty">${knownCount
+            ? "Все ответившие устройства уже известны ZHA. Включите флажок, чтобы увидеть их."
+            : "Нет ответов Touchlink. Проверьте питание и поднесите устройство ближе к координатору."}</p>`}
+      </section>` : "";
 
-    const body =
-      this._devices === null
-        ? (this._zhaDevices === null ? `<p class="empty">Нажмите «Сканировать», чтобы найти устройства Touchlink рядом с координатором.</p>` : "")
-        : this._devices.length === 0
-        ? `<p class="empty">Ответов Touchlink нет. Поднесите устройство к координатору и повторите сканирование.</p>`
-        : !rows
-        ? `<p class="empty">Все ответившие устройства уже известны ZHA.</p>`
-        : `<table>
-             <thead><tr><th>Адрес</th><th>Канал</th><th>Сигнал</th><th>Состояние</th><th></th></tr></thead>
-             <tbody>${rows}</tbody>
-           </table>`;
+    const start = !results && !zhaOpen ? `
+      <section>
+        <div class="heading"><h2>Как вернуть устройство в ZHA</h2></div>
+        <ol class="steps">
+          <li>${icon("scan")}<h3>1. Найдите устройство</h3><p>Подайте питание, поднесите устройство к координатору и нажмите «Сканировать».</p></li>
+          <li>${icon("bulb")}<h3>2. Проверьте адрес</h3><p>Нажмите «Мигнуть». Убедитесь, что отреагировало именно выбранное устройство.</p></li>
+          <li>${icon("network")}<h3>3. Подключите заново</h3><p>После отвязки добавьте устройство в ZHA. Для factory-new сброс не нужен.</p></li>
+        </ol>
+      </section>` : "";
+
+    const statusIcon = this._statusError ? "warning" : this._busy ? "busy" : "info";
+    const diagOpen = this.shadowRoot.querySelector("details")?.open;
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
-      <h1>Touchlink (ZLL)</h1>
-      <p class="lead">Сканирование ничего не меняет. «Мигнуть» проверяет, что адрес относится к нужному устройству. «Отвязать» необратимо сбрасывает одно устройство в factory-new, после чего привяжите его в ZHA обычным способом.</p>
-      <div class="bar">
-        <button class="primary" id="scan" ${this._busy ? "disabled" : ""}>Сканировать</button>
-        <button id="zha" ${this._busy ? "disabled" : ""}>${this._zhaDevices === null ? "Устройства ZHA" : "Скрыть список ZHA"}</button>
-        ${knownCount ? `<label><input type="checkbox" id="known" ${this._showKnown ? "checked" : ""} ${this._busy ? "disabled" : ""}>Показать в скане известные ZHA (${knownCount})</label>` : ""}
-        <span role="status" class="status ${this._statusError ? "error" : ""}">${escapeText(this._status)}</span>
-      </div>
-      ${body}
-      ${zhaBlock}
-      ${diagBlock}
-      <p class="warn">Сначала нажмите «Мигнуть» и убедитесь, что реагирует именно то устройство. Отвязывайте по одному: отвязали → привязали в ZHA → следующее.</p>
+      <main>
+        <header>
+          ${ILLUSTRATION}
+          <h1>Touchlink <small>ZLL</small></h1>
+          <p>Поиск и отвязка Zigbee-устройств без доступа к старому шлюзу. Отключать ZHA не нужно.</p>
+          <div class="bar">
+            <button id="scan" ${disabled}>${icon("scan")}Сканировать</button>
+            <button id="zha" aria-expanded="${zhaOpen}" ${disabled}>${icon("network")}${zhaOpen ? "Скрыть список ZHA" : "Устройства ZHA"}</button>
+          </div>
+        </header>
+        ${this._status ? `<div role="status" class="status ${this._statusError ? "error" : this._busy ? "busy" : ""}">${icon(statusIcon)}<span>${escapeText(this._status)}</span></div>` : ""}
+        ${start}
+        ${results}
+        ${!zhaOpen || results ? `<div class="warning">${icon("warning")}<span><strong>Сброс необратим.</strong> Если устройство не мигнуло, не отвязывайте его. Работайте с устройствами по одному.</span></div>` : ""}
+        ${zhaBlock}
+        ${this._diag?.length ? `<details ${diagOpen ? "open" : ""}><summary>Диагностика</summary><pre class="diag">${this._diag.map(escapeText).join("\n")}</pre></details>` : ""}
+      </main>
     `;
 
     this.shadowRoot.getElementById("scan").addEventListener("click", () => this._scan());

@@ -1,5 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; }
+  @media (prefers-color-scheme: dark) {
+    body { color-scheme: dark; --card-background-color: #20242b; --primary-background-color: #12151b;
+      --divider-color: #363e4a; --primary-text-color: #f3f6fb; --secondary-text-color: #b2becd; }
+  }
+</style>
 <title>Touchlink panel smoke test</title>
 <script src="../custom_components/touchlink/frontend/touchlink-panel.js"></script>
 <touchlink-panel></touchlink-panel>
@@ -7,31 +15,52 @@
 <script>
   async function test() {
     const panel = document.querySelector("touchlink-panel");
-    const joined = { extended_address: "a4c13850a5f00e48", channel: 15, in_zha: true, can_identify: true, name: "<Lamp>" };
-    const other = { extended_address: "00124b000a9dc56c", channel: 11, in_zha: false, factory_new: false };
+    const joined = { extended_address: "a4c13850a5f00e48", channel: 15, rssi: -62, in_zha: true, can_identify: true, name: "<Lamp>" };
+    const other = { extended_address: "00124b000a9dc56c", channel: 11, rssi: -43, in_zha: false, factory_new: false };
     const replies = {
       "touchlink/devices": { channel: 15, devices: [joined] },
-      "touchlink/scan": { devices: [joined, other] },
+      "touchlink/scan": { devices: [joined, other], diag: ["<diagnostic>"] },
       "touchlink/identify": { delivery_confirmed: true },
       "touchlink/identify_zha": { zcl_confirmed: true },
     };
     const requests = [];
-    panel.hass = { async callWS(msg) { requests.push(msg); return replies[msg.type]; } };
+    panel.hass = { async callWS(msg) {
+      requests.push(msg);
+      if (replies[msg.type] instanceof Error) throw replies[msg.type];
+      return replies[msg.type];
+    } };
     const find = (selector) => panel.shadowRoot.querySelector(selector);
     const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const fits = () => check(panel.scrollWidth <= panel.clientWidth, `overflow at ${panel.clientWidth}px`);
     const click = async (selector) => {
       find(selector).click();
       await new Promise((resolve) => setTimeout(resolve, 0));
+      fits();
     };
+    check(find(".steps") && !find(".status"), "start screen");
+    fits();
     await click("#zha");
     check(find("tbody").textContent.includes("<Lamp>"), "ZHA list before scan");
     await click("#scan");
+    check(!find("details").open && find(".diag").textContent === "<diagnostic>", "collapsed diagnostics");
+    check(find(".signal").textContent.includes("-43"), "signal");
+    check(find("[data-act=reset]").disabled, "locked before Identify");
     check(!find(`[data-ext="${joined.extended_address}"]`), "filter known devices");
     check(find("[data-act=identify]").dataset.ext === other.extended_address, "keep other networks");
     await click("[data-act=identify]");
     check(requests.at(-1).channel === 11 && !find("[data-act=reset]").disabled, "Touchlink Identify");
+    check(find("tr.selected code").textContent === other.extended_address, "highlight target");
+    const originalConfirm = window.confirm;
+    let prompt;
+    window.confirm = (text) => { prompt = text; return false; };
+    try { await click("[data-act=reset]"); } finally { window.confirm = originalConfirm; }
+    check(prompt.includes(other.extended_address) && !requests.some((r) => r.type === "touchlink/factory_reset"), "cancel reset");
     await click("#known");
     check(find(`[data-ext="${joined.extended_address}"]`), "reveal known devices");
+    check(!find("tr.selected") && !find("[data-act=reset]:enabled"), "filter clears selection");
+    replies["touchlink/identify"].delivery_confirmed = false;
+    await click("[data-act=identify]");
+    check(!find("[data-act=reset]:enabled"), "no reset without TX confirmation");
     await click("#zha");
     check(find("[data-act=identify-zha]"), "ZHA list after nonempty scan");
     await click("[data-act=identify-zha]");
@@ -46,6 +75,12 @@
     replies["touchlink/devices"].devices = [];
     await click("#zha");
     check(find(".status").textContent.includes("ZHA: 0"), "empty inventory");
+    replies["touchlink/scan"] = new Error("<offline>");
+    await click("#scan");
+    check(find(".status.error").textContent.includes("<offline>") && !find("#scan").disabled, "retry after error");
+    replies["touchlink/scan"] = {devices: []};
+    await click("#scan");
+    check(find(".empty").textContent.includes("Нет ответов"), "no responses");
   }
   test().then(() => document.querySelector("#result").textContent = "PASS")
     .catch((err) => document.querySelector("#result").textContent = `FAIL: ${err}`);

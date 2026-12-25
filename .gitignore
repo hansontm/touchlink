@@ -5,3 +5,6 @@ backlog
 backlog/
 backlog.*
 docs/CHAT-2026-12-25-ezsp-log-analysis.md
+docs/INSTALL.md
+docs/ADR-0001-backends.md
+docs/INSTALL.md

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Touchlink</title>
+  <defs>
+    <linearGradient id="tile" x2="0.8" y2="1">
+      <stop stop-color="#163d67"/>
+      <stop offset="1" stop-color="#07182f"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0.1" y1="0.9" x2="0.85" y2="0.85">
+      <stop stop-color="#299fff"/>
+      <stop offset="1" stop-color="#45f3d2"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop stop-color="#fff7ac"/>
+      <stop offset="1" stop-color="#ffad36"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="url(#tile)"/>
+  <path d="M132 415A202 202 0 1 1 380 415" fill="none" stroke="url(#ring)" stroke-linecap="round" stroke-width="42"/>
+  <path d="M348 437L362 337Q364 326 373 334L455 418Q464 428 450 430L358 447Q346 449 348 437" fill="#45f3d2"/>
+  <path d="M213 326Q197 326 195 309C191 280 151 269 151 213A105 105 0 0 1 361 213C361 269 321 280 317 309Q315 326 299 326Z" fill="url(#light)"/>
+  <path d="M215 220L256 260L297 220M256 260V326" fill="none" stroke="#112f51" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M213 361H299M236 408H276" stroke="#f0faff" stroke-width="30" stroke-linecap="round"/>
+</svg>

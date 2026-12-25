@@ -1,8 +1,8 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Безопасная отвязка Touchlink</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<meta name="claude:search" content="Схема безопасного сценария отвязки устройств Touchlink через ZHA: скан, выбор одного устройства, identify, защищённый factory reset. Flowchart и предохранители.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap&subset=cyrillic">
 <style>
   :root {
     --bg: #f7f8f6;
@@ -81,9 +81,11 @@
 <main>
   <header style="display:grid;gap:8px">
     <h1>Безопасная отвязка Touchlink</h1>
-    <p class="lead">Сценарий для многих устройств: одно действие меняет только одно устройство, которое вы выбрали и подтвердили физически. Сканирование и identify ничего не ломают; reset уходит строго unicast на конкретный IEEE-адрес.</p>
+    <p class="lead">Работайте с устройствами по одному. Сканирование и Identify не сбрасывают настройки. Команда сброса адресована только выбранному устройству и необратима.</p>
   </header>
 
+  <img src="assets/workflow.svg" width="1000" height="448" style="width:100%;height:auto" alt="Поиск, проверка мигания, сброс, добавление в ZHA. Если лампа не мигнула, остановитесь.">
+  <h2>Какие проверки выполняет интеграция</h2>
   <figure>
     <svg viewBox="0 0 900 620" role="img" aria-label="Блок-схема: scan находит устройства, пользователь выбирает одно, identify подтверждает его, защищённый factory reset отправляется только этому устройству; при любом несоответствии операция останавливается и ничего не отправляется.">
       <defs>
@@ -112,13 +114,13 @@
 
       <line class="arrow" x1="214" y1="230" x2="214" y2="256"/>
       <rect class="box" x="24" y="258" width="380" height="54" rx="8"/>
-      <text class="tag" x="40" y="276">шаг 4 · проверка вслепую</text>
+      <text class="tag" x="40" y="276">шаг 4 · визуальная проверка</text>
       <text class="t1" x="40" y="295">touchlink.identify → лампа мигает?</text>
       <line class="arrow-danger" x1="404" y1="285" x2="452" y2="285"/>
       <text class="td" x="410" y="278">нет</text>
       <rect class="box box-danger" x="454" y="262" width="420" height="46" rx="8"/>
-      <text class="td" x="470" y="282">Стоп. Это не то устройство</text>
-      <text class="t2" x="470" y="298">ничего не отправлено, вернуться к шагу 2</text>
+      <text class="td" x="470" y="282">Стоп. Выбор не подтверждён</text>
+      <text class="t2" x="470" y="298">Не отправляйте сброс, даже если передача Identify подтверждена.</text>
 
       <line class="arrow" x1="214" y1="312" x2="214" y2="338"/>
       <text class="t2" x="224" y="331">да</text>
@@ -165,7 +167,7 @@
       <li>Берёте <strong>одну</strong> строку и подставляете её в <code>touchlink.identify</code> (поля <code>extended_address</code>, <code>channel</code>).</li>
       <li>Смотрите на устройство: мигает или пищит — значит, адрес верный. Нет реакции — устройство не трогаем.</li>
       <li>Только после подтверждения вызываете <code>touchlink.factory_reset</code> с теми же двумя полями. Сервис сам повторяет scan и отказывается, если устройство не ответило на этом канале.</li>
-      <li>Повторно запускаете <code>touchlink.scan</code>: сброшенное устройство либо исчезло из списка, либо показывает <code>factory_new: true</code>.</li>
+      <li>Повторите <code>touchlink.scan</code> и проверьте <code>factory_new: true</code> у того же адреса. Исчезновение устройства из списка не подтверждает сброс.</li>
       <li>Включаете permit join в ZHA и привязываете устройство штатно. Затем переходите к следующей строке списка.</li>
     </ol>
   </section>
@@ -182,3 +184,4 @@
     </div>
   </section>
 </main>
+</html>

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="448" viewBox="0 0 1000 448" role="img" aria-labelledby="title desc">
+  <title id="title">Как вернуть устройство в ZHA</title>
+  <desc id="desc">Найдите устройство, проверьте его по миганию, подтвердите сброс и добавьте в ZHA. Если нет видимой реакции, не сбрасывайте устройство.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="0.7">
+      <stop stop-color="#112f50"/>
+      <stop offset="1" stop-color="#08182f"/>
+    </linearGradient>
+    <linearGradient id="bulb" x2="0.4" y2="1">
+      <stop stop-color="#fff7ac"/>
+      <stop offset="1" stop-color="#ffad36"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffbe42" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#ffbe42" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#85cbff" opacity=".14"/>
+    </pattern>
+    <g id="arrow" fill="none" stroke="#70b5d8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-42 0H40M31 -9L40 0L31 9"/>
+    </g>
+    <g id="station">
+      <circle r="72" stroke="currentColor" stroke-opacity=".4" fill="#0a2039" stroke-width="1.5"/>
+      <circle r="64" fill="currentColor" opacity=".06"/>
+    </g>
+    <g id="lamp">
+      <path d="M-12 17C-13 6 -25 6 -25 -10A25 25 0 0 1 25 -10C25 6 13 6 12 17Z" fill="url(#bulb)"/>
+      <path d="M-9 -9L0 0L9 -9M0 0V17" fill="none" stroke="#98561d" stroke-width="4" stroke-linecap="round"/>
+      <path d="M-10 25H10M-5 34H5" stroke="#f2f9ff" stroke-width="6" stroke-linecap="round"/>
+    </g>
+    <style>
+      text { font-family: 'Segoe UI', Arial, sans-serif; text-anchor: middle; }
+      .step { font-size: 16px; font-weight: 700; letter-spacing: 2px; }
+      .action { fill: #f4f9ff; font-size: 24px; font-weight: 700; }
+      .hint { fill: #c1d5e9; font-size: 19px; }
+    </style>
+  </defs>
+  <rect width="1000" height="448" rx="24" fill="url(#sky)"/>
+  <rect width="1000" height="218" rx="24" fill="url(#dots)"/>
+  <g transform="translate(0 135)">
+    <use href="#arrow" x="260"/>
+    <use href="#arrow" x="500"/>
+    <use href="#arrow" x="740"/>
+    <!-- USB coordinator and radio signal -->
+    <g transform="translate(140 0)" color="#5fc7ff">
+      <use href="#station"/>
+      <g transform="rotate(-32)" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M-10 27V47H10V27" fill="#bdd7ed"/>
+        <path d="M-5 40V36M5 40V36" stroke="#163753" stroke-width="4"/>
+        <rect x="-17" y="-15" width="34" height="46" rx="7" fill="currentColor"/>
+        <path d="M-11 -1H11V10H-11Z" fill="#103452"/>
+        <circle cy="4.5" r="3" fill="#4af2cd"/>
+        <path d="M-12 -25Q0 -36 12 -25M-24 -36Q0 -57 24 -36" stroke="currentColor" stroke-width="5" fill="none"/>
+      </g>
+    </g>
+    <!-- A visible response is the user's confirmation, not a radio ACK. -->
+    <g transform="translate(380 0)" color="#ffce68">
+      <use href="#station"/>
+      <circle cy="-8" r="64" fill="url(#glow)"/>
+      <use href="#lamp" y="4"/>
+      <path d="M0 -44V-52M-38 -6H-47M38 -6H47M-27 -33L-34 -40M27 -33L34 -40M-29 17L-36 23M29 17L36 23" stroke="currentColor" stroke-linecap="round" stroke-width="5"/>
+    </g>
+    <!-- Reset one link -->
+    <g transform="translate(620 0)" color="#ff9987">
+      <use href="#station"/>
+      <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-32 -32A45 45 0 1 1 -44 10M-33 -49V-30H-14"/>
+        <g transform="rotate(-42)">
+          <path d="M-8 -10H-16A10 10 0 0 0 -16 10H-8M8 -10H16A10 10 0 0 1 16 10H8" stroke="#f7faff"/>
+          <path d="M0 -20V-13M0 13V20" stroke-width="4"/>
+        </g>
+      </g>
+    </g>
+    <!-- Pair with the new network -->
+    <g transform="translate(860 0)" color="#45f3d2">
+      <use href="#station"/>
+      <path d="M-43 -4L0 -42L43 -4M-33 -12V29Q-33 36 -26 36H26Q33 36 33 29V-12" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <use href="#lamp" transform="translate(0 5) scale(.58)"/>
+      <circle cx="38" cy="33" r="18" fill="currentColor" stroke="#0a2039" stroke-width="4"/>
+      <path d="M31 33L36 38L45 28" stroke="#0a2039" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <g class="step">
+    <text x="140" y="38" fill="#5fc7ff">01 / ПОИСК</text>
+    <text x="380" y="38" fill="#ffce68">02 / ПРОВЕРКА</text>
+    <text x="620" y="38" fill="#ff9987">03 / СБРОС</text>
+    <text x="860" y="38" fill="#45f3d2">04 / ZHA</text>
+  </g>
+  <g class="action">
+    <text x="140" y="248">Сканировать</text>
+    <text x="380" y="248">Мигнуть</text>
+    <text x="620" y="248">Отвязать</text>
+    <text x="860" y="248">Добавить</text>
+  </g>
+  <g class="hint">
+    <text x="140" y="283">Найдите устройство<tspan x="140" dy="26">рядом с адаптером</tspan></text>
+    <text x="380" y="283">Убедитесь, что мигнула<tspan x="380" dy="26">нужная лампа</tspan></text>
+    <text x="620" y="283">Подтвердите сброс<tspan x="620" dy="26">одного устройства</tspan></text>
+    <text x="860" y="283">Подключите лампу<tspan x="860" dy="26">к своей сети ZHA</tspan></text>
+  </g>
+  <path d="M380 321V352" stroke="#ff9987" stroke-dasharray="5 4" stroke-width="2"/>
+  <rect x="38" y="352" width="924" height="66" rx="14" fill="#302637" stroke="#a05b5e"/>
+  <circle cx="81" cy="385" r="14" stroke="#ff9987" stroke-width="3" fill="none"/>
+  <path d="M75 385H87" stroke="#ff9987" stroke-linecap="round" stroke-width="3"/>
+  <text x="527" y="392" fill="#ffe5e0" font-size="20"><tspan font-weight="700" fill="#ffab99">Нет мигания? Остановитесь.</tspan> Подтверждение передачи не заменяет проверку.</text>
+</svg>
